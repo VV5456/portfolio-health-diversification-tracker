@@ -2,6 +2,7 @@ import { Express } from 'express';
 import { createApp } from '../../src/app.js';
 import { HoldingsRepository } from '../../src/repositories/holdingsRepository.js';
 import { TargetsRepository } from '../../src/repositories/targetsRepository.js';
+import { DigestRepository } from '../../src/repositories/digestRepository.js';
 import { MarketDataService, MarketDataError, MarketPriceResult, SymbolLookup } from '../../src/services/marketDataService.js';
 import { LLMService } from '../../src/services/llmService.js';
 import { LLMProvider } from '../../src/services/llm/llmProvider.js';
@@ -58,13 +59,16 @@ export function buildTestApp(options: { isDbReady?: () => boolean } = {}) {
   const llm = new FakeLLM();
   const holdingsRepo = new HoldingsRepository();
   const targetsRepo = new TargetsRepository();
+  const digestRepo = new DigestRepository();
+  const llmService = new LLMService(llm);
   const app: Express = createApp({
     userId: TEST_USER,
     holdingsRepo,
     targetsRepo,
+    digestRepo,
     marketData,
-    llmService: new LLMService(llm),
+    llmService,
     isDbReady: options.isDbReady
   });
-  return { app, marketData, llm, holdingsRepo, targetsRepo };
+  return { app, marketData, llm, llmService, holdingsRepo, targetsRepo, digestRepo };
 }

@@ -4,6 +4,7 @@ import { connectMongo, disconnectMongo } from '../../src/db/mongo.js';
 // Register models so connectMongo() builds their indexes.
 import '../../src/models/Holding.js';
 import '../../src/models/TargetAllocation.js';
+import '../../src/models/Digest.js';
 
 /**
  * Spins up a throwaway in-memory MongoDB per test file.

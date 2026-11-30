@@ -8,6 +8,8 @@ import { MarketDataService } from './services/marketDataService.js';
 import { LLMService } from './services/llmService.js';
 import { GroqAdapter } from './services/llm/groqAdapter.js';
 import { DEFAULT_USER_ID } from './config/constants.js';
+import { DigestRepository } from './repositories/digestRepository.js';
+import { startDigestCron } from './jobs/weeklyDigest.js';
 
 async function main() {
   loadEnv();
@@ -21,6 +23,7 @@ async function main() {
     userId: DEFAULT_USER_ID,
     holdingsRepo: new HoldingsRepository(),
     targetsRepo: new TargetsRepository(),
+    digestRepo: new DigestRepository(),
     marketData: new MarketDataService({ baseUrl: config.marketDataBaseUrl }),
     llmService: new LLMService(
       new GroqAdapter({ apiKey: config.groqApiKey, model: config.groqModel, timeoutMs: config.groqTimeoutMs })
@@ -41,8 +44,20 @@ async function main() {
     console.log(`[api] PortfolioIQ API on http://localhost:${config.port}/api (LLM: Groq ${config.groqModel})`);
   });
 
+  // Weekly digest (replaces EventBridge + the analyzer Lambda). Same deps, same engine.
+  const digestTask = startDigestCron(
+    { enabled: config.enableDigestCron, expression: config.digestCron, timezone: config.digestTimezone },
+    deps
+  );
+  console.log(
+    digestTask
+      ? `[digest] scheduled "${config.digestCron}" (${config.digestTimezone})`
+      : '[digest] cron disabled (ENABLE_DIGEST_CRON=false)'
+  );
+
   const shutdown = async (signal: string) => {
     console.log(`[api] ${signal} received, shutting down`);
+    await digestTask?.stop();
     server.close();
     await disconnectMongo();
     process.exit(0);

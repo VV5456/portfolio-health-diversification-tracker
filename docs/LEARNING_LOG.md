@@ -291,3 +291,40 @@ Before committing, I checked every one of the 58 symbols against `https://query1
 **Interview angle:**
 - *"Implement `Promise.all` with a concurrency limit."* This is a classic question, and the code here is the answer: a worker pool sharing an index counter.
 - *"How would you handle rate limits more robustly?"* Add retry with exponential backoff and jitter on 429/5xx, plus a short-lived price cache (for example 60 s) so repeated dashboard loads don't refetch. Both are listed as future work.
+
+---
+
+## 10. feat(digest): weekly digest with node-cron, saved to MongoDB
+
+**What changed:**
+- **`backend/src/jobs/weeklyDigest.ts`:**
+  - `runDigest(deps)` calls `computeAnalysis()` (the same engine as the dashboard) and saves a snapshot.
+  - `startDigestCron(options, deps)` schedules it with node-cron.
+- **`backend/src/models/Digest.ts` and `repositories/digestRepository.ts`:** the `digests` collection, indexed on `{ userId: 1, generatedAt: -1 }`.
+- **`backend/src/controllers/digestController.ts`:** `GET /api/digests?limit=5`, read-only, newest first.
+- **`backend/src/scripts/runDigest.ts`:** `npm run digest` runs one digest now.
+- **`backend/src/server.ts`:** starts the cron after `listen` and stops it on shutdown.
+- **`backend/tests/jobs/weeklyDigest.test.ts`:** 7 tests.
+
+**Why:** Audit finding #7 was that the AWS "weekly automated analysis" was a stub: EventBridge triggered a Lambda that only logged a line, and there was no email or storage. Now each run produces a real, stored snapshot you can query.
+
+**AWS → MERN mapping:** an EventBridge schedule rule triggering an analyzer Lambda becomes **node-cron inside the Express process** calling `runDigest()`. Instead of SES/SNS email, the result is a **document in MongoDB** plus an API to read it. Email could be added later with something like Nodemailer or Resend.
+
+**Concepts:**
+- **Cron syntax `0 9 * * 1`.** The five fields are minute, hour, day-of-month, month and day-of-week, so this is minute 0, hour 9, any day, any month, Monday (0 is Sunday). It runs at 09:00 every Monday. The `timezone: 'Asia/Kolkata'` option makes that 09:00 IST, not the server's time zone (usually UTC on cloud hosts).
+- **Fail fast on bad config.** `cron.validate()` runs at startup, so a typo in `DIGEST_CRON` crashes the boot with a clear message instead of silently never running.
+- **Isolation of the job.** The scheduled callback catches every error. A Yahoo or Groq outage on Monday morning must never take down the API. `noOverlap: true` stops a slow run from overlapping the next one.
+- **No duplicated logic.** The digest calls the exact same `computeAnalysis` with the same dependencies as `GET /api/analysis`. A test asserts that digest totals equal the analysis endpoint's totals.
+- **Testable time.** `runDigest(deps, now)` takes a clock function, so tests pin `generatedAt` to a fixed date and can check ordering deterministically.
+- **Index design.** The only query is "this user's digests, newest first". A compound index `{userId: 1, generatedAt: -1}` serves both the filter and the sort, so MongoDB doesn't sort in memory.
+- **In-process cron trade-off.** It's simple and free, but if you run 2 server instances, the job runs twice. The fix at scale is a single worker, a DB lock or a hosted scheduler (for example a Render Cron Job). For a single-instance app it's the right call.
+
+**How to verify:**
+- `cd backend && npx vitest run` gives 138 passed.
+- `npm run digest`, `cd backend`, runs one digest. It prints "no holdings; skipping" until the seed script exists, in the next commit.
+- Start the server, and it logs `[digest] scheduled "0 9 * * 1" (Asia/Kolkata)`.
+- `curl localhost:4000/api/digests`
+
+**Interview angle:**
+- *"How did you replace EventBridge?"* With node-cron inside the Express server. It's the same idea, a cron expression triggering a function, but it runs in-process. I explain the trade-off: it would double-fire with multiple instances, and the fix is a distributed lock or an external scheduler.
+- *"Why save digests rather than just email them?"* A stored snapshot gives history ("how did my concentration change week to week?") and can be emailed or shown later. Email is a delivery channel that can be layered on top.

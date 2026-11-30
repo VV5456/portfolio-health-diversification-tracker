@@ -80,3 +80,26 @@ export interface ITargetsRepository {
   /** Replaces the user's whole target set (categories not in `targets` are removed). */
   replaceTargets(userId: string, targets: TargetAllocation[]): Promise<TargetAllocation[]>;
 }
+
+/** A saved weekly snapshot of the analysis (written by the digest job). */
+export interface Digest {
+  userId: string;
+  generatedAt: string;
+  holdingsCount: number;
+  totalValue: number;
+  totalInvested: number;
+  totalGainLoss: number;
+  gainLossPercent: number;
+  sectorBreakdown: Record<string, number>;
+  concentration: ConcentrationInfo;
+  targetDrift: TargetDriftItem[];
+  aiSummary: string;
+  aiSummarySource: 'llm' | 'fallback';
+  unpricedSymbols: string[];
+}
+
+export interface IDigestRepository {
+  saveDigest(digest: Digest): Promise<Digest>;
+  /** Newest first. */
+  getRecentDigests(userId: string, limit: number): Promise<Digest[]>;
+}
