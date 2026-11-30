@@ -5,7 +5,6 @@ node_modules/
 dist/
 build/
 .vite/
-.aws-sam/
 
 # Environment files
 .env

@@ -368,3 +368,34 @@ Before committing, I checked every one of the 58 symbols against `https://query1
 **Interview angle:**
 - *"How do you set up a dev environment for this project?"* `docker compose up -d` starts MongoDB, `npm run seed` loads a demo portfolio, and `npm run dev` runs the app. Three commands, no cloud account.
 - *"Did you migrate data from DynamoDB?"* Yes. Before tearing down AWS I exported the live data through the API into a JSON file, and `npm run seed -- --aws` loads it into MongoDB.
+
+---
+
+## 12. chore: remove AWS infrastructure code and SDK dependencies
+
+**What changed:**
+- **Deleted:**
+  - `infra/template.yaml`: the SAM/CloudFormation template for 7 Lambdas, the HTTP API, 2 DynamoDB tables, IAM roles and the EventBridge rule.
+  - `samconfig.toml`
+  - the root `.env.example`, which held Gemini, Bedrock and DynamoDB variables
+  - the untracked build folders `.aws-sam/` and `tmp/`. `tmp/e2e-api-test.mjs` was an empty 0-byte file.
+- **Uninstalled:** `@aws-sdk/client-dynamodb`, `@aws-sdk/lib-dynamodb`, `@types/aws-lambda` and `aws-sdk-client-mock`.
+- **`.gitignore`:** dropped `.aws-sam/`.
+
+**Why:** No code imports AWS any more, so these files are dead weight. They mislead readers about how the app runs and make every install larger. The configuration is still in git history: `git show b8c4eec~1:infra/template.yaml` shows the old template.
+
+> Deleting the template does **not** delete the cloud resources. Only `sam delete` / CloudFormation does that. The AWS teardown is a separate step, below, and it is what actually stops the bill.
+
+**Concepts:**
+- **Infrastructure as code vs. the infrastructure itself.** `template.yaml` *describes* resources, and CloudFormation *created* them in a "stack". Removing the file from the repo leaves the stack running and billing. You tear it down through the tool that created it, so every resource it owns is removed in dependency order.
+- **Dependency hygiene.** After a migration, remove unused packages. That reduces install time, attack surface and the chance of someone importing the old SDK by habit. `npm audit --omit=dev` now reports **0 vulnerabilities** for production dependencies.
+- **Stale build output.** `backend/dist/` still contained compiled Lambda handlers from the old build. It's git-ignored, but `npm start` runs from it, so it was deleted and rebuilt clean.
+
+**How to verify:**
+- `git ls-files | grep -i "infra\|samconfig"` prints nothing.
+- `cd backend && npm ls | grep -i aws` prints nothing.
+- `npm run build && node dist/server.js` starts the API.
+- `npx vitest run` gives 142 passed.
+
+**Interview angle:**
+- *"What does the backend depend on now?"* At runtime: `express`, `cors`, `mongoose`, `dotenv` and `node-cron`. The Groq call uses Node's built-in `fetch`, so no LLM SDK is needed. A small dependency surface is easy to explain and to audit.
