@@ -96,3 +96,83 @@ describe('GroqAdapter', () => {
     await expect(adapter.generateText('s', 'u')).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
   });
 });
+
+describe('GroqAdapter.chat (multi-turn + tool calling)', () => {
+  const tools = [
+    {
+      name: 'lookup_stock',
+      description: 'Sector and live price for an NSE symbol',
+      parameters: { type: 'object', properties: { symbol: { type: 'string' } }, required: ['symbol'] }
+    }
+  ];
+
+  it('sends tools in OpenAI format and maps our turns to the wire format', async () => {
+    const fetchImpl = fakeFetch(ok('Done.'));
+    const adapter = new GroqAdapter({ apiKey: 'k', model: 'qwen/qwen3.8-27b', fetchImpl });
+    await adapter.chat(
+      [
+        { role: 'system', content: 'sys' },
+        { role: 'user', content: 'TCS?' },
+        { role: 'assistant', content: null, toolCalls: [{ id: 'c1', name: 'lookup_stock', arguments: '{"symbol":"TCS"}' }] },
+        { role: 'tool', toolCallId: 'c1', content: '{"sector":"IT"}' }
+      ],
+      tools
+    );
+    const body = JSON.parse((fetchImpl as any).mock.calls[0][1].body);
+    expect(body.tool_choice).toBe('auto');
+    expect(body.tools[0]).toEqual({ type: 'function', function: tools[0] });
+    expect(body.reasoning_format).toBe('hidden');
+    expect(body.messages[2]).toEqual({
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'c1', type: 'function', function: { name: 'lookup_stock', arguments: '{"symbol":"TCS"}' } }]
+    });
+    expect(body.messages[3]).toEqual({ role: 'tool', tool_call_id: 'c1', content: '{"sector":"IT"}' });
+  });
+
+  it('omits tools when none are given', async () => {
+    const fetchImpl = fakeFetch(ok('Hi.'));
+    await new GroqAdapter({ apiKey: 'k', fetchImpl }).chat([{ role: 'user', content: 'hi' }]);
+    const body = JSON.parse((fetchImpl as any).mock.calls[0][1].body);
+    expect(body).not.toHaveProperty('tools');
+    expect(body).not.toHaveProperty('tool_choice');
+  });
+
+  it('parses tool calls from the response', async () => {
+    const fetchImpl = fakeFetch({
+      choices: [
+        {
+          message: {
+            role: 'assistant',
+            content: null,
+            tool_calls: [{ id: 'call_9', type: 'function', function: { name: 'lookup_stock', arguments: '{"symbol":"INFY"}' } }]
+          }
+        }
+      ]
+    });
+    const res = await new GroqAdapter({ apiKey: 'k', fetchImpl }).chat([{ role: 'user', content: 'x' }], tools);
+    expect(res).toEqual({ content: null, toolCalls: [{ id: 'call_9', name: 'lookup_stock', arguments: '{"symbol":"INFY"}' }] });
+  });
+
+  it('returns final text with <think> blocks stripped', async () => {
+    const fetchImpl = fakeFetch(ok('<think>plan</think>IT is 47% of your portfolio.'));
+    const res = await new GroqAdapter({ apiKey: 'k', fetchImpl }).chat([{ role: 'user', content: 'x' }]);
+    expect(res).toEqual({ content: 'IT is 47% of your portfolio.', toolCalls: [] });
+  });
+
+  it('throws MALFORMED_RESPONSE when there is neither text nor a tool call', async () => {
+    const adapter = new GroqAdapter({ apiKey: 'k', fetchImpl: fakeFetch(ok('')) });
+    await expect(adapter.chat([{ role: 'user', content: 'x' }])).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' });
+  });
+
+  it('shares error handling with generateText (missing key, HTTP errors)', async () => {
+    await expect(new GroqAdapter({ apiKey: '' }).chat([{ role: 'user', content: 'x' }])).rejects.toMatchObject({
+      code: 'NOT_CONFIGURED'
+    });
+    const adapter = new GroqAdapter({ apiKey: 'gsk_secret', fetchImpl: fakeFetch({ error: { message: 'Rate limit' } }, 429) });
+    const err = await adapter.chat([{ role: 'user', content: 'x' }]).catch((e) => e);
+    expect(err).toBeInstanceOf(LLMProviderError);
+    expect(err).toMatchObject({ code: 'HTTP_ERROR', status: 429 });
+    expect(err.message).not.toContain('gsk_secret');
+  });
+});

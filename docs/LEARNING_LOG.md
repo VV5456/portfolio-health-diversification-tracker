@@ -619,3 +619,35 @@ The backend already returned this information (commit 6). This commit makes it v
 
 **Interview angle:**
 - *"How do you test against a real database without a shared test DB?"* `mongodb-memory-server` starts a real `mongod` per test file, in memory, on a random port. The collections are wiped after each test. The binary is downloaded once in `globalSetup`.
+
+---
+
+## 20. refactor(llm): GroqAdapter.chat() with tool calling
+
+*First commit of the "Ask PortfolioIQ" chatbot (branch `chatbot`).*
+
+**What changed:**
+- **`backend/src/services/llm/llmProvider.ts`:** new chat types: `ChatTurn`, `ToolCall`, `ToolDefinition`, `ChatCompletion` and the `ChatProvider` interface.
+- **`backend/src/services/llm/groqAdapter.ts`:**
+  - The fetch, timeout and error mapping moved into a private `post(body)` that both methods share.
+  - `generateText()` behaves exactly as before: same request body, same errors.
+  - New `chat(messages, tools?)` returns `{ content, toolCalls }`.
+- **`backend/tests/services/groqAdapter.test.ts`:** 6 new tests. The original 11 pass unchanged.
+
+**Why:** A chatbot needs more than one-shot text. It needs **conversation history** (multi-turn) and **tool calling**, so the model can ask our code for real numbers instead of guessing.
+
+**Concepts:**
+- **Tool (function) calling.** You send the model a list of functions, each with a name, a description and a JSON-schema for its parameters. The model can reply with text, or with `tool_calls: [{id, function: {name, arguments}}]`, meaning "please run `lookup_stock` with `{"symbol":"TCS"}`". Your code runs the function and sends the result back as a `{role: "tool", tool_call_id, content}` message. The model then answers using that result. **The model never executes anything itself.** It only asks, and your code decides what actually runs.
+- **The message roles:**
+  - `system`: rules
+  - `user`: the person
+  - `assistant`: the model, possibly carrying `tool_calls`
+  - `tool`: a function result linked to its call by `tool_call_id`
+- **Internal shape vs wire shape.** The app uses camelCase types (`toolCalls`, `toolCallId`), and `buildChatRequestBody()` converts them to the OpenAI snake_case format. If the provider changes, only the adapter changes.
+- **Refactor safety.** Pulling `post()` out of `generateText()` is a behaviour-preserving refactor. The proof is that the 11 existing adapter tests pass unmodified.
+- **Model check before building.** A live probe confirmed both `qwen/qwen3.8-27b` (about 0.3 s) and `openai/gpt-oss-120b` return `finish_reason: "tool_calls"` correctly on Groq.
+
+**How to verify:** `cd backend && npx vitest run tests/services/groqAdapter.test.ts` gives 17 passed.
+
+**Interview angle:**
+- *"How does an LLM 'use tools'?"* It doesn't run code. It returns structured JSON naming a function and its arguments. The application validates the arguments, executes the function, and feeds the result back as another message. That's how you ground an LLM in real data and keep control of side effects.

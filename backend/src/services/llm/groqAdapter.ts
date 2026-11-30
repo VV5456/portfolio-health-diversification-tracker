@@ -1,4 +1,4 @@
-import { LLMProvider } from './llmProvider.js';
+import { ChatCompletion, ChatProvider, ChatTurn, LLMProvider, ToolCall, ToolDefinition } from './llmProvider.js';
 
 export const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
 
@@ -18,12 +18,18 @@ export class LLMProviderError extends Error {
   }
 }
 
+/** Remove any reasoning block a model might still emit inline. */
+const stripThinking = (text: string) => text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+
 /**
  * Groq exposes an OpenAI-compatible Chat Completions API, so this is a plain
- * HTTPS call: no SDK needed. The adapter only turns (systemPrompt, userPrompt)
- * into text; safety validation and fallback live in LLMService.
+ * HTTPS call: no SDK needed.
+ *  - generateText(): one-shot (system, user) -> text, used for the dashboard summary.
+ *  - chat():         multi-turn messages + optional tools -> text and/or tool calls,
+ *                    used by the chatbot.
+ * Safety validation and fallbacks live in the services, not here.
  */
-export class GroqAdapter implements LLMProvider {
+export class GroqAdapter implements LLMProvider, ChatProvider {
   private readonly apiKey: string;
   private readonly model: string;
   private readonly timeoutMs: number;
@@ -36,24 +42,100 @@ export class GroqAdapter implements LLMProvider {
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
-  /** Request body, with small per-model-family tweaks so only the final answer is returned. */
-  buildRequestBody(systemPrompt: string, userPrompt: string): Record<string, unknown> {
+  /** Shared settings, with small per-model-family tweaks so only the final answer is returned. */
+  private baseBody(): Record<string, unknown> {
     const body: Record<string, unknown> = {
       model: this.model,
       temperature: 0.2,
       // Reasoning models spend tokens "thinking" before answering; leave headroom.
-      max_completion_tokens: 1024,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt }
-      ]
+      max_completion_tokens: 1024
     };
     if (this.model.startsWith('openai/gpt-oss')) body.reasoning_effort = 'low';
     if (this.model.startsWith('qwen/')) body.reasoning_format = 'hidden';
     return body;
   }
 
+  buildRequestBody(systemPrompt: string, userPrompt: string): Record<string, unknown> {
+    return {
+      ...this.baseBody(),
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt }
+      ]
+    };
+  }
+
+  /** Converts our ChatTurn shape to the OpenAI wire format (snake_case, tool_calls). */
+  buildChatRequestBody(messages: ChatTurn[], tools?: ToolDefinition[]): Record<string, unknown> {
+    const wire = messages.map((m) => {
+      if (m.role === 'tool') return { role: 'tool', tool_call_id: m.toolCallId, content: m.content };
+      if (m.role === 'assistant') {
+        return {
+          role: 'assistant',
+          content: m.content ?? '',
+          ...(m.toolCalls?.length
+            ? {
+                tool_calls: m.toolCalls.map((c) => ({
+                  id: c.id,
+                  type: 'function',
+                  function: { name: c.name, arguments: c.arguments }
+                }))
+              }
+            : {})
+        };
+      }
+      return { role: m.role, content: m.content };
+    });
+    return {
+      ...this.baseBody(),
+      messages: wire,
+      ...(tools?.length
+        ? {
+            tools: tools.map((t) => ({
+              type: 'function',
+              function: { name: t.name, description: t.description, parameters: t.parameters }
+            })),
+            tool_choice: 'auto'
+          }
+        : {})
+    };
+  }
+
   async generateText(systemPrompt: string, userPrompt: string): Promise<string> {
+    const message = await this.post(this.buildRequestBody(systemPrompt, userPrompt));
+    if (typeof message?.content !== 'string') {
+      throw new LLMProviderError('Malformed Groq response: missing choices[0].message.content', 'MALFORMED_RESPONSE');
+    }
+    const text = stripThinking(message.content);
+    if (!text) throw new LLMProviderError('Empty Groq response', 'MALFORMED_RESPONSE');
+    return text;
+  }
+
+  async chat(messages: ChatTurn[], tools?: ToolDefinition[]): Promise<ChatCompletion> {
+    const message = await this.post(this.buildChatRequestBody(messages, tools));
+    if (!message || typeof message !== 'object') {
+      throw new LLMProviderError('Malformed Groq response: missing choices[0].message', 'MALFORMED_RESPONSE');
+    }
+
+    const toolCalls: ToolCall[] = Array.isArray(message.tool_calls)
+      ? message.tool_calls
+          .filter((c: any) => c?.function?.name)
+          .map((c: any, i: number) => ({
+            id: String(c.id ?? `call_${i}`),
+            name: String(c.function.name),
+            arguments: typeof c.function.arguments === 'string' ? c.function.arguments : JSON.stringify(c.function.arguments ?? {})
+          }))
+      : [];
+    const content = typeof message.content === 'string' ? stripThinking(message.content) : null;
+
+    if (!toolCalls.length && !content) {
+      throw new LLMProviderError('Empty Groq response', 'MALFORMED_RESPONSE');
+    }
+    return { content: content || null, toolCalls };
+  }
+
+  /** POST to Groq with timeout + uniform error mapping; returns choices[0].message. */
+  private async post(body: Record<string, unknown>): Promise<any> {
     if (!this.apiKey) {
       throw new LLMProviderError('GROQ_API_KEY is not configured', 'NOT_CONFIGURED');
     }
@@ -69,7 +151,7 @@ export class GroqAdapter implements LLMProvider {
           Authorization: `Bearer ${this.apiKey}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(this.buildRequestBody(systemPrompt, userPrompt)),
+        body: JSON.stringify(body),
         signal: controller.signal
       });
     } catch (err) {
@@ -94,16 +176,6 @@ export class GroqAdapter implements LLMProvider {
       throw new LLMProviderError(`Groq HTTP ${response.status}: ${detail}`, 'HTTP_ERROR', response.status);
     }
 
-    const content = data?.choices?.[0]?.message?.content;
-    if (typeof content !== 'string') {
-      throw new LLMProviderError('Malformed Groq response: missing choices[0].message.content', 'MALFORMED_RESPONSE');
-    }
-
-    // Defensive: strip any reasoning block a model might still emit inline.
-    const text = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-    if (!text) {
-      throw new LLMProviderError('Empty Groq response', 'MALFORMED_RESPONSE');
-    }
-    return text;
+    return data?.choices?.[0]?.message;
   }
 }
