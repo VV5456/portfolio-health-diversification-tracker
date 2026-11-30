@@ -1,0 +1,57 @@
+import path from 'node:path';
+import { loadEnv, getConfig } from './config/env.js';
+import { createApp } from './app.js';
+import { connectMongo, disconnectMongo, isMongoConnected } from './db/mongo.js';
+import { HoldingsRepository } from './repositories/holdingsRepository.js';
+import { TargetsRepository } from './repositories/targetsRepository.js';
+import { MarketDataService } from './services/marketDataService.js';
+import { LLMService } from './services/llmService.js';
+import { GroqAdapter } from './services/llm/groqAdapter.js';
+import { DEFAULT_USER_ID } from './config/constants.js';
+
+async function main() {
+  loadEnv();
+  const config = getConfig();
+
+  await connectMongo(config.mongoUri);
+  console.log(`[db] connected to ${config.mongoUri.replace(/\/\/[^@]*@/, '//***@')}`);
+
+  // Composition root: the ONLY place concrete implementations are chosen.
+  const deps = {
+    userId: DEFAULT_USER_ID,
+    holdingsRepo: new HoldingsRepository(),
+    targetsRepo: new TargetsRepository(),
+    marketData: new MarketDataService({ baseUrl: config.marketDataBaseUrl }),
+    llmService: new LLMService(
+      new GroqAdapter({ apiKey: config.groqApiKey, model: config.groqModel, timeoutMs: config.groqTimeoutMs })
+    ),
+    isDbReady: isMongoConnected
+  };
+
+  if (!config.groqApiKey) {
+    console.warn('[llm] GROQ_API_KEY is not set: AI summaries will use the rule-based fallback.');
+  }
+
+  const app = createApp(deps, {
+    corsOrigin: config.nodeEnv === 'production' ? undefined : config.corsOrigin,
+    staticDir: path.resolve(__dirname, '../../frontend/dist')
+  });
+
+  const server = app.listen(config.port, () => {
+    console.log(`[api] PortfolioIQ API on http://localhost:${config.port}/api (LLM: Groq ${config.groqModel})`);
+  });
+
+  const shutdown = async (signal: string) => {
+    console.log(`[api] ${signal} received, shutting down`);
+    server.close();
+    await disconnectMongo();
+    process.exit(0);
+  };
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+}
+
+main().catch((err) => {
+  console.error('[api] failed to start:', err);
+  process.exit(1);
+});

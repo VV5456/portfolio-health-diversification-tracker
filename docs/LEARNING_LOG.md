@@ -194,3 +194,45 @@ cd backend && npx vitest run tests/services   # 39 passed
 - *"How does concentration risk work?"* Weight = holding value ÷ total value. Sort the weights and take top-1 and the sum of the top-3. The top-3 sum is rated as follows: above 60% is **high**, above 40% is **moderate**, otherwise **low**.
 - *"How does drift work?"* For each sector with a target, drift = actual % − target %. Positive means overweight, negative means underweight.
 - *"What happens when the market data API is down?"* Each holding falls back to `lastKnownPrice`, which is saved after every successful fetch, and the UI marks it as "cached". Only a holding that has *never* been priced is left out, and it is listed in `unpricedSymbols`.
+
+---
+
+## 7. feat(api): Express app with controllers, routes and error handling
+
+**What changed:**
+- **`backend/src/app.ts`:** `createApp(deps)` builds the Express app: CORS, JSON body parser, `/api` router, API 404, optional static React build, then the error handler. It does not connect to the DB or listen on a port.
+- **`backend/src/server.ts`:** the entry point and **composition root**. It loads `.env`, connects to Mongo, builds the real dependencies (Mongo repos, Yahoo, Groq), calls `createApp`, listens, and shuts down cleanly on SIGINT/SIGTERM.
+- **`backend/src/routes/index.ts`:**
+  - `GET /api/health`
+  - `GET/POST /api/holdings`, `DELETE /api/holdings/:stockSymbol`
+  - `GET/POST /api/targets`
+  - `GET /api/analysis`
+- **`backend/src/controllers/*`:** thin request handlers containing validation, plus calls to repositories and the engine.
+- **`backend/src/middleware/errorHandler.ts`:** `ApiError`, the 404 handler and the central error handler.
+- **`backend/tests/api/*` (38 tests):** supertest drives the *real* app with *real* repositories on in-memory Mongo. Only Yahoo and Groq are faked (`tests/helpers/testApp.ts`).
+
+**Why:** This replaces the 7 AWS Lambda handlers plus API Gateway with one Express server. It also fixes three audit findings:
+- **#2:** `POST /holdings` checks a *new* ticker with Yahoo and returns **400 UNKNOWN_SYMBOL** instead of saving garbage that would later break `/analysis`.
+- **#4:** `POST /targets` rejects any set that adds up to more than 100%, with **400 TARGETS_EXCEED_100**.
+- **#5:** posting an array of targets now **replaces** the whole set, so a category you removed stays removed.
+
+**Concepts:**
+- **AWS to Express mapping.** API Gateway route → `router.get/post/delete`. Lambda handler → controller function. The Lambda `event.body` string, which you had to `JSON.parse`, becomes `req.body`, already parsed by `express.json()`. `event.pathParameters` becomes `req.params`.
+- **Middleware pipeline.** Express runs middleware in the order you `app.use()` it. The error handler is the one with **4 arguments** `(err, req, res, next)` and must be registered last.
+- **Express 5 async errors.** In Express 4, an error thrown inside an `async` handler was an unhandled promise rejection, so you needed `try/catch` or an `asyncHandler` wrapper. Express 5 forwards it to the error middleware automatically. That is why the controllers can just `throw new ApiError(400, ...)`.
+- **One error shape.** Every error is `{ error: { code, message, details? } }`, so the frontend handles all of them the same way. Malformed JSON (`entity.parse.failed`) returns 400, not 500. Unknown errors are logged server-side, and the client gets a generic 500 with no stack trace leaked.
+- **Dependency injection and composition root.** Controllers receive `holdingsRepo`, `marketData` and `llmService` as parameters instead of importing them. Production wiring happens in exactly one place, `server.ts`. Tests pass fakes for Yahoo and Groq, so no network is needed and the results are deterministic.
+- **`createApp` vs `listen`.** Keeping the app separate from the server lets supertest call routes in memory, with no port, in milliseconds.
+- **Single-origin production.** When `frontend/dist` exists, Express also serves the React build, plus an SPA fallback for client-side routes. Frontend and API share one origin, so no CORS is needed and there is a single service to deploy.
+- **Health endpoint.** `/api/health` returns 503 when Mongo is disconnected, so a host such as Render can detect an unhealthy instance and restart it.
+
+**How to verify:**
+- `cd backend && npx vitest run` gives 106 passed.
+- Live: `docker compose up -d`, then `cd backend && npm run dev`, then:
+  - `curl localhost:4000/api/health` returns `{"status":"ok","db":"connected"}`
+  - `curl -X POST localhost:4000/api/holdings -H "Content-Type: application/json" -d '{"stockSymbol":"NOTAREALCO","quantity":1,"avgBuyPrice":1}'` returns 400 UNKNOWN_SYMBOL (checked against real Yahoo)
+
+**Interview angle:**
+- *"Why are controllers factories (`createHoldingsController(deps)`) instead of plain modules?"* So dependencies are injected. Tests swap Yahoo and Groq for fakes without mocking module imports, and storage could move from Mongo to Postgres by changing only `server.ts`.
+- *"What's the difference between a unit test and these API tests?"* Unit tests check one function in isolation, such as `computeAnalysis` with a fake price fetcher. These are **integration tests**: an HTTP request goes through routing, body parsing, validation, the repository, a real MongoDB query and the error middleware. They catch wiring bugs that unit tests can't.
+- *"Why validate a ticker on save, but not block the save when Yahoo is down?"* A 404 from Yahoo is the user's mistake, so it's rejected. An outage is not their fault, so the holding is saved with a `warnings` entry and priced later.
