@@ -651,3 +651,33 @@ The backend already returned this information (commit 6). This commit makes it v
 
 **Interview angle:**
 - *"How does an LLM 'use tools'?"* It doesn't run code. It returns structured JSON naming a function and its arguments. The application validates the arguments, executes the function, and feeds the result back as another message. That's how you ground an LLM in real data and keep control of side effects.
+
+---
+
+## 21. feat(chat): what-if scenario engine on in-memory repositories
+
+**What changed:**
+- **`backend/src/repositories/inMemoryRepositories.ts`:** `InMemoryHoldingsRepository` and `InMemoryTargetsRepository`, which implement the same interfaces as the Mongo repositories.
+- **`backend/src/services/chat/scenario.ts`:** `buildScenario({ mode, positions, targets? }, deps)`.
+- **`backend/tests/services/scenario.test.ts`:** 14 tests. They need no database.
+
+**Why:** This is the "building a new portfolio" half of the chatbot. A user says *"₹1 lakh: 40% TCS, 30% HDFCBANK, 30% ITC"* or *"what if I add 20 SUNPHARMA?"*, and the bot shows the full picture (value, sectors, concentration, drift) **before any money is invested**.
+
+**How it works:**
+1. **Validate.** At most 25 positions. Each has a valid symbol and *exactly one* of `shares` or `amountInr`. Any scenario targets must total 100% or less.
+2. **Price.** Each symbol goes through the existing `lookupSymbol()`, at most 6 at a time. Unknown symbols and ones with no price right now are left out, with a note saying why.
+3. **Rupees to shares.** `shares = floor(amount / price)`, because NSE trades whole shares. The remainder is reported as **leftover cash**.
+4. **Build hypothetical holdings.** New money is "bought" at today's price, so its gain is 0. In `add_to_current` mode the positions are merged with the saved portfolio, using a **weighted average cost**: `(q₁·a₁ + q₂·p) / (q₁+q₂)`.
+5. **Targets.** Uses the scenario's own targets if given, otherwise the user's saved ones.
+6. **Run the real `computeAnalysis()`** on in-memory repositories, with no `llmService`, so there's no nested AI call.
+
+**Concepts:**
+- **The payoff of programming to interfaces.** `computeAnalysis` takes an `IHoldingsRepository`. It doesn't care whether the data comes from MongoDB, a test mock or a `Map` in memory. So the what-if feature reuses **100% of the tested portfolio math**, with no second implementation that could drift out of sync. This is the Liskov substitution principle in practice.
+- **Side-effect isolation.** The scenario price fetcher doesn't write the price cache, and the in-memory `updatePriceCache` does nothing. A test asserts that the saved portfolio is unchanged after a what-if.
+- **Validate model-generated input.** Later, the *LLM* fills these arguments. Treat them like any untrusted input: check the types, ranges and symbol pattern, and give a clear error message that can be shown back to the model.
+- **Weighted average cost.** Buying 10 more TCS at ₹3,000 on top of 10 at ₹2,500 gives an average of ₹2,750, not ₹3,000. Brokers report it the same way.
+
+**How to verify:** `cd backend && npx vitest run tests/services/scenario.test.ts` gives 14 passed.
+
+**Interview angle:**
+- *"How did you add what-if analysis without duplicating your analytics?"* The engine depends on repository interfaces. For a hypothetical portfolio I pass in-memory implementations, so the dashboard, the weekly digest and the chatbot's what-ifs all run the same function.
