@@ -3,7 +3,7 @@ import { api } from './api/client';
 import { PortfolioAnalysis, TargetAllocation, CalculatedHolding, Holding } from './types';
 import { Header } from './components/Header';
 import { Dashboard } from './components/Dashboard';
-import { HoldingsForm } from './components/HoldingsForm';
+import { HoldingsForm, SaveHoldingResult } from './components/HoldingsForm';
 import { TargetAllocationForm } from './components/TargetAllocationForm';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { AlertCircle, RefreshCw } from 'lucide-react';
@@ -94,7 +94,11 @@ export const App: React.FC = () => {
    * providing fallback calculations if analysis is unavailable.
    */
   const effectiveHoldings: CalculatedHolding[] = useMemo(() => {
-    const totalInvested = rawHoldings.reduce((sum, h) => sum + h.quantity * h.avgBuyPrice, 0);
+    // Fallback (analysis missing or stale): value holdings at their cached price. A holding
+    // with no cached price is shown as "price unavailable", never valued at its buy price
+    // (that used to fake a 0% gain).
+    const cachedValue = (h: Holding) => (h.lastKnownPrice !== undefined ? h.quantity * h.lastKnownPrice : 0);
+    const totalCachedValue = rawHoldings.reduce((sum, h) => sum + cachedValue(h), 0);
 
     return rawHoldings.map((h) => {
       const calcMatch = analysis?.holdings?.find(
@@ -104,21 +108,31 @@ export const App: React.FC = () => {
         return calcMatch;
       }
 
-      const currentPrice = h.lastKnownPrice ?? h.avgBuyPrice;
       const investedValue = h.quantity * h.avgBuyPrice;
-      const currentValue = h.quantity * currentPrice;
-      const gainLoss = currentValue - investedValue;
-      const gainLossPercent = investedValue > 0 ? (gainLoss / investedValue) * 100 : 0;
-      const weightPercent = totalInvested > 0 ? (investedValue / totalInvested) * 100 : 0;
+      if (h.lastKnownPrice === undefined) {
+        return {
+          ...h,
+          currentPrice: 0,
+          investedValue,
+          currentValue: 0,
+          gainLoss: 0,
+          gainLossPercent: 0,
+          weightPercent: 0,
+          isPriceCached: false,
+          isPriceUnavailable: true,
+        };
+      }
 
+      const currentValue = cachedValue(h);
+      const gainLoss = currentValue - investedValue;
       return {
         ...h,
-        currentPrice,
+        currentPrice: h.lastKnownPrice,
         investedValue,
         currentValue,
         gainLoss,
-        gainLossPercent,
-        weightPercent,
+        gainLossPercent: investedValue > 0 ? (gainLoss / investedValue) * 100 : 0,
+        weightPercent: totalCachedValue > 0 ? (currentValue / totalCachedValue) * 100 : 0,
         isPriceCached: true,
       };
     });
@@ -127,12 +141,12 @@ export const App: React.FC = () => {
   /**
    * Save (Add or Update) holding callback
    */
-  const handleSaveHolding = async (payload: { stockSymbol: string; quantity: number; avgBuyPrice: number }): Promise<{ saved: boolean; refreshed: boolean }> => {
+  const handleSaveHolding = async (payload: { stockSymbol: string; quantity: number; avgBuyPrice: number }): Promise<SaveHoldingResult> => {
     setIsSubmittingHolding(true);
     setErrorMsg(null);
     setAnalysisError(null);
     try {
-      const savedHolding = await api.saveHolding(payload);
+      const { holding: savedHolding, warnings } = await api.saveHolding(payload);
 
       // Instantly update rawHoldings state so holding is retained regardless of analysis outcome
       setRawHoldings((prev) => {
@@ -147,7 +161,7 @@ export const App: React.FC = () => {
 
       setEditingHolding(null);
       const refreshed = await loadData(false);
-      return { saved: true, refreshed };
+      return { saved: true, refreshed, warnings };
     } catch (err) {
       throw err;
     } finally {

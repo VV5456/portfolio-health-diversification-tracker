@@ -491,3 +491,48 @@ Before committing, I checked every one of the 58 symbols against `https://query1
 
 **Interview angle:**
 - *"If the frontend blocks >100%, why does the backend check too?"* The API is the trust boundary. Postman, curl or a future mobile app bypass the React form.
+
+---
+
+## 16. feat(frontend): show unpriced holdings, AI summary source and save warnings; fit the holdings table
+
+**What changed:**
+- **`frontend/src/types/index.ts`:** `isPriceUnavailable`, `aiSummarySource`, `unpricedSymbols` and `SaveHoldingResponse`, mirroring the backend contract.
+- **`HoldingsList.tsx`:**
+  - The table goes from **10 columns to 7** (audit #11). Sector sits under the symbol, the average price under the quantity, and the invested amount under the value. It now fits the 2/3-width dashboard column without a horizontal scrollbar.
+  - Unpriced holdings get a red **"No price"** badge and show "—" instead of ₹0.00.
+  - The "Cached" tooltip now shows the date and time of the last real price.
+- **`Dashboard.tsx`:** a banner names any `unpricedSymbols` and explains they are excluded from totals (audit #3).
+- **`AiSummaryCard.tsx`:** a badge reads **"AI · verified"** (Groq text that passed the guardrail) or **"Rule-based"** (fallback).
+- **`App.tsx`, `api/client.ts`, `HoldingsForm.tsx`:**
+  - `saveHolding` now returns `warnings`, and the form shows them. For example: "Market data provider is unavailable, so the symbol could not be verified".
+  - The client-side fallback no longer values a holding with no price at its *buy price*. That faked a 0% gain. Such holdings are now marked unavailable.
+- **`OverviewCards.tsx`:** the fallback "invested" total excludes unpriced holdings, the same rule as the engine.
+- **Target form polish:** the total bar no longer wraps in the narrow column. The warning banners wrap text instead of truncating it.
+
+**Why:**
+- Audit #3: after an unknown ticker the UI was inconsistent. Totals failed while the row showed a made-up price.
+- Audit #1: nobody could tell that every "AI" summary was actually the fallback.
+
+The backend already returned this information (commit 6). This commit makes it visible.
+
+**Verified in Chrome** against the real backend, Yahoo and Groq:
+- The dashboard renders with the **AI · verified** badge.
+- The 7-column table fits.
+- Entering IT 30 + Banking 90 … gives a total of **165%** in red with an alert, and **Save is disabled**.
+- Adding `FAKECO` shows *"FAKECO" was not found on NSE. Check the ticker symbol.*, and no row is added.
+
+**Concepts:**
+- **Honest UIs.** Never show a number you don't have. "—" plus an explanation beats ₹0.00 or a guessed value, because a user can't tell a fake number from a real one.
+- **Provenance labels.** Tagging AI text with where it came from ("AI · verified" vs "Rule-based") is a small trust feature. It also made the original Bedrock bug (always the fallback) obvious, where before it was invisible.
+- **Information density.** Stacking secondary values (sector, average price, invested) under primary ones cuts the column count without hiding data. That's the usual fix for wide financial tables in narrow layouts.
+- **Keeping client fallback logic consistent with the server.** When the UI computes anything itself (an offline fallback), it must apply the *same rules* as the backend, or the two views disagree.
+
+**How to verify:**
+- `cd frontend && npm run build`
+- Run the app, then type `FAKECO` into the holding form.
+- Set targets above 100%.
+- Look for the AI badge on the summary card.
+
+**Interview angle:**
+- *"How does the user know the AI summary is trustworthy?"* It's generated only from computed numbers, then validated (no advice words, 2–4 sentences), and labelled. If anything fails, a deterministic rule-based summary is shown and labelled "Rule-based".

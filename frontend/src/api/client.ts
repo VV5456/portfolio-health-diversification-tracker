@@ -1,4 +1,4 @@
-import { Holding, TargetAllocation, PortfolioAnalysis, ApiErrorResponse } from '../types';
+import { Holding, TargetAllocation, PortfolioAnalysis, ApiErrorResponse, SaveHoldingResponse } from '../types';
 
 /**
  * Relative by default: in dev, Vite proxies /api to Express (:4000); in production,
@@ -73,8 +73,12 @@ export const api = {
   /**
    * Add or update a stock holding
    */
-  saveHolding: async (payload: { stockSymbol: string; quantity: number; avgBuyPrice: number }): Promise<Holding> => {
-    const res = await request<{ status: string; message: string; holding: Holding }>('/holdings', {
+  saveHolding: async (payload: {
+    stockSymbol: string;
+    quantity: number;
+    avgBuyPrice: number;
+  }): Promise<SaveHoldingResponse> => {
+    const res = await request<{ status: string; message: string; holding: Holding; warnings?: string[] }>('/holdings', {
       method: 'POST',
       body: JSON.stringify({
         stockSymbol: payload.stockSymbol.trim().toUpperCase(),
@@ -82,7 +86,7 @@ export const api = {
         avgBuyPrice: Number(payload.avgBuyPrice),
       }),
     });
-    return res.holding;
+    return { holding: res.holding, warnings: res.warnings };
   },
 
   /**

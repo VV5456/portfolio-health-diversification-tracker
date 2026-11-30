@@ -32,6 +32,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onRetryAnalysis,
 }) => {
   const isEmpty = !isLoading && rawHoldingsCount === 0;
+  const unpricedSymbols = analysis?.unpricedSymbols ?? [];
 
   return (
     <div className="space-y-6">
@@ -57,6 +58,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       )}
 
+      {/* Holdings that could not be priced are excluded from the totals; say so explicitly. */}
+      {!isLoading && unpricedSymbols.length > 0 && (
+        <div
+          className="bg-rose-950/60 border border-rose-800/70 p-3.5 rounded-xl text-rose-200 text-xs flex items-start gap-2.5"
+          role="status"
+        >
+          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+          <p>
+            No price available for <span className="font-mono font-semibold">{unpricedSymbols.join(', ')}</span>.{' '}
+            {unpricedSymbols.length === 1 ? 'It is' : 'They are'} left out of the totals, weights and sector breakdown
+            until a price can be fetched. Check the ticker symbol if this persists.
+          </p>
+        </div>
+      )}
+
       {/* Overview Metric Cards */}
       <OverviewCards analysis={analysis} effectiveHoldings={effectiveHoldings} isLoading={isLoading} />
 
@@ -67,6 +83,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           {/* AI Explanation Summary */}
           <AiSummaryCard
             aiSummary={analysis?.aiSummary}
+            aiSummarySource={analysis?.aiSummarySource}
             isLoading={isLoading}
             onRetryAnalysis={onRetryAnalysis}
             analysisError={analysisError}

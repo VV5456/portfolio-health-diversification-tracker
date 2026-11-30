@@ -3,13 +3,35 @@ import { Sparkles, Info, RefreshCw, AlertTriangle } from 'lucide-react';
 
 interface AiSummaryCardProps {
   aiSummary?: string;
+  /** 'llm' = AI text that passed the guardrail; 'fallback' = rule-based summary. */
+  aiSummarySource?: 'llm' | 'fallback';
   isLoading: boolean;
   onRetryAnalysis?: () => void;
   analysisError?: string | null;
 }
 
+const SourceBadge: React.FC<{ source?: 'llm' | 'fallback' }> = ({ source }) => {
+  if (!source) return null;
+  return source === 'llm' ? (
+    <span
+      className="text-[10px] font-semibold bg-emerald-950/80 text-emerald-400 border border-emerald-800/70 px-2 py-0.5 rounded-full shrink-0"
+      title="Written by an LLM (Groq) from the computed metrics, then checked by the guardrail"
+    >
+      AI · verified
+    </span>
+  ) : (
+    <span
+      className="text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700 px-2 py-0.5 rounded-full shrink-0"
+      title="The AI summary was unavailable or failed the guardrail, so this rule-based summary is shown instead"
+    >
+      Rule-based
+    </span>
+  );
+};
+
 export const AiSummaryCard: React.FC<AiSummaryCardProps> = ({
   aiSummary,
+  aiSummarySource,
   isLoading,
   onRetryAnalysis,
   analysisError,
@@ -28,6 +50,7 @@ export const AiSummaryCard: React.FC<AiSummaryCardProps> = ({
             <p className="text-xs text-slate-400">Analysis derived from computed portfolio metrics</p>
           </div>
         </div>
+        {!isLoading && aiSummary && <SourceBadge source={aiSummarySource} />}
       </div>
 
       {isLoading ? (

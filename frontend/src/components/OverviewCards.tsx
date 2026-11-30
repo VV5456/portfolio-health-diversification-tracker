@@ -25,7 +25,10 @@ export const OverviewCards: React.FC<OverviewCardsProps> = ({ analysis, effectiv
   }
 
   // Calculate fallbacks from effectiveHoldings if analysis is null
-  const calcTotalInvested = effectiveHoldings.reduce((sum, h) => sum + h.investedValue, 0);
+  // Same rule as the backend engine: holdings without a price count in neither value nor cost basis.
+  const calcTotalInvested = effectiveHoldings
+    .filter((h) => !h.isPriceUnavailable)
+    .reduce((sum, h) => sum + h.investedValue, 0);
   const calcTotalValue = effectiveHoldings.reduce((sum, h) => sum + h.currentValue, 0);
   const calcTotalGainLoss = calcTotalValue - calcTotalInvested;
   const calcGainLossPercent = calcTotalInvested > 0 ? (calcTotalGainLoss / calcTotalInvested) * 100 : 0;

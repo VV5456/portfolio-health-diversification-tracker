@@ -5,6 +5,8 @@ import { CalculatedHolding, Holding } from '../types';
 export interface SaveHoldingResult {
   saved: boolean;
   refreshed: boolean;
+  /** Non-fatal notes from the API, e.g. the symbol could not be verified. */
+  warnings?: string[];
 }
 
 interface HoldingsFormProps {
@@ -82,7 +84,9 @@ export const HoldingsForm: React.FC<HoldingsFormProps> = ({
         setAvgBuyPrice('');
       }
 
-      if (result && result.refreshed === false) {
+      if (result && result.warnings && result.warnings.length > 0) {
+        setWarningMsg(`Saved ${cleanSymbol}. ${result.warnings.join(' ')}`);
+      } else if (result && result.refreshed === false) {
         setWarningMsg(`Position ${wasEditing ? 'updated' : 'saved'} for ${cleanSymbol}, but portfolio analysis could not be refreshed.`);
       } else {
         setSuccessMsg(`Position for ${cleanSymbol} ${wasEditing ? 'updated' : 'added'} successfully!`);
@@ -130,7 +134,7 @@ export const HoldingsForm: React.FC<HoldingsFormProps> = ({
         <div className="p-3 rounded-lg bg-amber-950/90 border border-amber-800/80 text-amber-200 text-xs flex items-center justify-between gap-2 animate-fadeIn">
           <div className="flex items-center gap-2 min-w-0">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-            <span className="truncate">{warningMsg}</span>
+            <span className="min-w-0 break-words">{warningMsg}</span>
           </div>
           {onRefreshAnalysis && (
             <button

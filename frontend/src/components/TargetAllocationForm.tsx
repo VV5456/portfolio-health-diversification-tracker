@@ -136,7 +136,7 @@ export const TargetAllocationForm: React.FC<TargetAllocationFormProps> = ({
         <div className="p-3 rounded-lg bg-amber-950/90 border border-amber-800/80 text-amber-200 text-xs flex items-center justify-between gap-2 animate-fadeIn">
           <div className="flex items-center gap-2 min-w-0">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-            <span className="truncate">{warningMsg}</span>
+            <span className="min-w-0 break-words">{warningMsg}</span>
           </div>
           {onRefreshAnalysis && (
             <button
@@ -240,7 +240,7 @@ export const TargetAllocationForm: React.FC<TargetAllocationFormProps> = ({
         </div>
 
         {/* Total Sum Bar & Validation */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-slate-950/60 p-3 rounded-lg border border-slate-800/60 text-xs gap-2">
+        <div className="flex flex-wrap items-center justify-between bg-slate-950/60 p-3 rounded-lg border border-slate-800/60 text-xs gap-2">
           <button
             type="button"
             onClick={handleAddRow}
@@ -248,11 +248,11 @@ export const TargetAllocationForm: React.FC<TargetAllocationFormProps> = ({
             className="inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 font-semibold focus:outline-none min-h-[32px]"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Add Sector Target</span>
+            <span className="whitespace-nowrap">Add sector</span>
           </button>
 
-          <div className="flex items-center justify-between sm:justify-end gap-2 font-mono">
-            <span className="text-slate-400">Total Allocation:</span>
+          <div className="flex items-center justify-end gap-2 font-mono whitespace-nowrap">
+            <span className="text-slate-400">Total:</span>
             <span
               className={`font-bold ${
                 isOverAllocated ? 'text-rose-400' : totalPercent === 100 ? 'text-emerald-400' : 'text-amber-400'

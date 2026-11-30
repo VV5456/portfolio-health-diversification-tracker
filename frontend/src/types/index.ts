@@ -18,6 +18,8 @@ export interface CalculatedHolding extends Holding {
   gainLossPercent: number;
   weightPercent: number;
   isPriceCached: boolean;
+  /** No live or cached price: excluded from totals/weights; value fields are 0. */
+  isPriceUnavailable?: boolean;
 }
 
 export interface TargetAllocation {
@@ -52,6 +54,16 @@ export interface PortfolioAnalysis {
   concentration: ConcentrationInfo;
   targetDrift: TargetDriftItem[];
   aiSummary: string;
+  /** 'llm' = validated AI text; 'fallback' = rule-based summary (AI unavailable or rejected). */
+  aiSummarySource?: 'llm' | 'fallback';
+  /** Holdings that could not be priced and are left out of the totals. */
+  unpricedSymbols?: string[];
+}
+
+export interface SaveHoldingResponse {
+  holding: Holding;
+  /** e.g. the market-data provider was down, so the symbol could not be verified. */
+  warnings?: string[];
 }
 
 export interface ApiErrorResponse {
