@@ -399,3 +399,36 @@ Before committing, I checked every one of the 58 symbols against `https://query1
 
 **Interview angle:**
 - *"What does the backend depend on now?"* At runtime: `express`, `cors`, `mongoose`, `dotenv` and `node-cron`. The Groq call uses Node's built-in `fetch`, so no LLM SDK is needed. A small dependency surface is easy to explain and to audit.
+
+---
+
+## 13. feat(frontend): talk to the Express API through a Vite dev proxy
+
+**What changed:**
+- **`frontend/src/api/client.ts`:**
+  - `API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api'`. The hard-coded AWS API Gateway URL is gone.
+  - A non-JSON or failed response now gives a clear "Cannot reach the PortfolioIQ API…" message instead of `Unexpected token <`.
+- **`frontend/vite.config.ts`:** proxies `/api` to `http://localhost:4000` for both `vite` (dev) and `vite preview`. The target is configurable through `VITE_API_PROXY_TARGET`.
+- **`frontend/.env.example`:** new. **`frontend/src/vite-env.d.ts`:** types for `import.meta.env`.
+
+**Why:** Audit finding #9. The frontend fell back to the AWS URL whenever `VITE_API_BASE_URL` was missing, so after AWS is deleted the UI would call a dead endpoint.
+
+**Concepts:**
+- **Same-origin by design.** The browser only ever calls `/api/...` on the origin that served the page:
+  - **Dev:** the page comes from Vite on `localhost:3000`, and Vite forwards (*proxies*) `/api` requests to Express on `:4000`.
+  - **Prod:** Express serves both the built React files and `/api`.
+
+  Because the browser never makes a cross-origin call, there's no CORS preflight and nothing to configure per environment.
+- **CORS in one paragraph.** Browsers block JavaScript on origin A from reading responses from origin B unless B sends `Access-Control-Allow-Origin: A`. A dev proxy sidesteps this because the request is same-origin from the browser's point of view, and the Vite server (Node, not a browser) makes the cross-port call. The backend still enables CORS for `localhost:3000` in development, in case you point the client directly at `:4000`.
+- **Vite env variables.** Only `VITE_*` variables reach browser code, and they're *inlined at build time*. So: (1) never put secrets in them, because anyone can read the JS bundle, and (2) changing one requires a rebuild. The Groq key lives only in `backend/.env`.
+- **`vite.config.ts` and `.env`.** The config file runs in Node *before* Vite loads `.env`, so it calls `loadEnv(mode, cwd, 'VITE_')` explicitly.
+- **Readiness races.** In the first smoke test, Vite answered before Express had started, and the proxy returned `ECONNREFUSED`. Start the API first, then the UI (`concurrently` handles this in the root `npm run dev` later). Also wait on a health check, not a fixed sleep.
+
+**How to verify:**
+- Start the backend: `cd backend && npm run dev`.
+- Start the frontend: `cd frontend && npx vite`.
+- `curl localhost:3000/api/health` returns `{"status":"ok","db":"connected"}`. Port 3000 answers it via the proxy.
+
+**Interview angle:**
+- *"How does your frontend find the backend in dev vs prod?"* It always uses the relative `/api`. In dev, Vite proxies it to Express. In prod, Express serves the SPA, so it's the same origin. There are no environment-specific URLs and no CORS.
+- *"Why can't you put the Groq API key in the React app?"* Everything in a frontend bundle is public. The key stays on the server, and the browser only ever sees the computed summary.

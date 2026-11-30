@@ -1,8 +1,11 @@
 import { Holding, TargetAllocation, PortfolioAnalysis, ApiErrorResponse } from '../types';
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL && import.meta.env.VITE_API_BASE_URL !== 'http://localhost:3000/api')
-  ? import.meta.env.VITE_API_BASE_URL
-  : 'https://5gv00gm0g4.execute-api.ap-south-1.amazonaws.com/Prod';
+/**
+ * Relative by default: in dev, Vite proxies /api to Express (:4000); in production,
+ * Express serves this app and the API from the same origin. Set VITE_API_BASE_URL only
+ * if the API is hosted on a different domain.
+ */
+export const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL || '/api';
 
 class ApiClientError extends Error {
   code: string;
@@ -27,7 +30,18 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
   try {
     const response = await fetch(url, { ...options, headers });
-    const data = await response.json();
+    // A non-JSON body (e.g. the dev proxy's error page when Express is not running)
+    // must not surface as a cryptic "Unexpected token <" parse error.
+    const data = await response.json().catch(() => null);
+
+    if (data === null) {
+      throw new ApiClientError(
+        response.ok
+          ? 'The API returned an unexpected response.'
+          : `Cannot reach the PortfolioIQ API (HTTP ${response.status}). Is the backend running on port 4000?`,
+        'NETWORK_ERROR'
+      );
+    }
 
     if (!response.ok) {
       const errorData = data as ApiErrorResponse;
@@ -42,10 +56,8 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     if (err instanceof ApiClientError) {
       throw err;
     }
-    throw new ApiClientError(
-      err instanceof Error ? err.message : 'Network failure or API unavailable',
-      'NETWORK_ERROR'
-    );
+    // fetch() itself rejected: offline, DNS failure, CORS, server down.
+    throw new ApiClientError('Cannot reach the PortfolioIQ API. Check that the backend is running.', 'NETWORK_ERROR');
   }
 }
 
