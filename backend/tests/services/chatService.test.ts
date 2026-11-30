@@ -55,7 +55,7 @@ describe('ChatService', () => {
 
   it('grounds the model in the current portfolio and returns a validated answer', async () => {
     const provider = new ScriptedProvider([text('IT is 80% of your portfolio, 50 points above your 30% target.')]);
-    const r = await make(provider).reply([{ role: 'user', content: 'How much is in IT?' }]);
+    const r = await make(provider).reply(U, [{ role: 'user', content: 'How much is in IT?' }]);
 
     expect(r).toEqual({
       reply: 'IT is 80% of your portfolio, 50 points above your 30% target.',
@@ -77,7 +77,7 @@ describe('ChatService', () => {
       toolCall('analyze_portfolio_scenario', { mode: 'add_to_current', positions: [{ symbol: 'SUNPHARMA', shares: 5 }] }),
       text('Adding 5 SUNPHARMA would make Pharmaceuticals 33.33% of a ₹15,000 portfolio.')
     ]);
-    const r = await make(provider).reply([{ role: 'user', content: 'What if I add 5 SUNPHARMA?' }]);
+    const r = await make(provider).reply(U, [{ role: 'user', content: 'What if I add 5 SUNPHARMA?' }]);
 
     expect(r.source).toBe('llm');
     expect(r.toolsUsed).toEqual(['analyze_portfolio_scenario']);
@@ -98,7 +98,7 @@ describe('ChatService', () => {
   it('lookup_stock reports unknown symbols to the model', async () => {
     md.unknown.add('FAKECO');
     const provider = new ScriptedProvider([toolCall('lookup_stock', { symbol: 'fakeco' }), text('FAKECO was not found on NSE.')]);
-    await make(provider).reply([{ role: 'user', content: 'Is FAKECO listed?' }]);
+    await make(provider).reply(U, [{ role: 'user', content: 'Is FAKECO listed?' }]);
     const tool = provider.calls[1].messages.at(-1) as any;
     expect(JSON.parse(tool.content)).toEqual({ symbol: 'FAKECO', exists: false });
   });
@@ -109,7 +109,7 @@ describe('ChatService', () => {
       toolCall('analyze_portfolio_scenario', { mode: 'new', positions: [] }, 'c2'),
       text('I need at least one stock to analyse.')
     ]);
-    const r = await make(provider).reply([{ role: 'user', content: 'analyse' }]);
+    const r = await make(provider).reply(U, [{ role: 'user', content: 'analyse' }]);
     expect(r.source).toBe('llm');
     expect(JSON.parse((provider.calls[1].messages.at(-1) as any).content).error).toMatch(/not valid JSON/);
     expect(JSON.parse((provider.calls[2].messages.at(-1) as any).content).error).toMatch(/At least one position/);
@@ -117,12 +117,12 @@ describe('ChatService', () => {
 
   it('replaces advice with the refusal message', async () => {
     const provider = new ScriptedProvider([text('Your IT weight is high, so you should sell some TCS.')]);
-    const r = await make(provider).reply([{ role: 'user', content: 'Should I sell TCS?' }]);
+    const r = await make(provider).reply(U, [{ role: 'user', content: 'Should I sell TCS?' }]);
     expect(r).toMatchObject({ reply: ADVICE_REFUSAL, source: 'guardrail' });
   });
 
   it('returns a friendly fallback when the provider fails', async () => {
-    const r = await make(new ScriptedProvider([new Error('Groq HTTP 401: Invalid API Key')])).reply([{ role: 'user', content: 'hi' }]);
+    const r = await make(new ScriptedProvider([new Error('Groq HTTP 401: Invalid API Key')])).reply(U, [{ role: 'user', content: 'hi' }]);
     expect(r).toMatchObject({ reply: CHAT_UNAVAILABLE, source: 'fallback' });
   });
 
@@ -130,7 +130,7 @@ describe('ChatService', () => {
     const provider = new ScriptedProvider([
       (n) => (n <= 2 ? toolCall('lookup_stock', { symbol: 'TCS' }, `c${n}`) : text('TCS is an IT stock priced at ₹400.'))
     ]);
-    const r = await make(provider, 2).reply([{ role: 'user', content: 'loop' }]);
+    const r = await make(provider, 2).reply(U, [{ role: 'user', content: 'loop' }]);
     expect(provider.calls).toHaveLength(3);
     expect(provider.calls[2].tools).toBeUndefined();
     expect(r.reply).toBe('TCS is an IT stock priced at ₹400.');
@@ -138,7 +138,7 @@ describe('ChatService', () => {
 
   it('passes earlier turns of the conversation through', async () => {
     const provider = new ScriptedProvider([text('Yes, that is the same TCS holding.')]);
-    await make(provider).reply([
+    await make(provider).reply(U, [
       { role: 'user', content: 'What is my largest holding?' },
       { role: 'assistant', content: 'TCS, at 80% of your portfolio.' },
       { role: 'user', content: 'Is that the IT one?' }
@@ -149,7 +149,7 @@ describe('ChatService', () => {
   it('describes an empty portfolio to the model', async () => {
     holdingsRepo = new InMemoryHoldingsRepository([]);
     const provider = new ScriptedProvider([text('You have not added any holdings yet.')]);
-    await make(provider).reply([{ role: 'user', content: 'How am I doing?' }]);
+    await make(provider).reply(U, [{ role: 'user', content: 'How am I doing?' }]);
     expect((provider.calls[0].messages[0] as any).content).toContain('"empty":true');
   });
   it('waits and retries once when Groq rate-limits with a short retry-after', async () => {
@@ -157,21 +157,21 @@ describe('ChatService', () => {
       new LLMProviderError('Groq HTTP 429: Rate limit', 'RATE_LIMITED', 429, 6),
       text('IT is 80% of your portfolio.')
     ]);
-    const r = await make(provider).reply([{ role: 'user', content: 'IT?' }]);
+    const r = await make(provider).reply(U, [{ role: 'user', content: 'IT?' }]);
     expect(r).toMatchObject({ source: 'llm', reply: 'IT is 80% of your portfolio.' });
     expect(sleeps).toEqual([6250]);
     expect(provider.calls).toHaveLength(2);
   });
 
   it('returns a "busy, try again" message when the wait is too long (or the retry also fails)', async () => {
-    const long = await make(new ScriptedProvider([new LLMProviderError('429', 'RATE_LIMITED', 429, 40)])).reply([
+    const long = await make(new ScriptedProvider([new LLMProviderError('429', 'RATE_LIMITED', 429, 40)])).reply(U, [
       { role: 'user', content: 'hi' }
     ]);
     expect(long.source).toBe('fallback');
     expect(long.reply).toMatch(/about 40 seconds/);
     expect(sleeps).toEqual([]);
 
-    const twice = await make(new ScriptedProvider([new LLMProviderError('429', 'RATE_LIMITED', 429, 3)])).reply([
+    const twice = await make(new ScriptedProvider([new LLMProviderError('429', 'RATE_LIMITED', 429, 3)])).reply(U, [
       { role: 'user', content: 'hi' }
     ]);
     expect(twice.reply).toMatch(/try again/);
@@ -184,7 +184,7 @@ describe('ChatService', () => {
       role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
       content: i % 2 === 0 ? `question ${i}` : 'x'.repeat(5000)
     }));
-    await make(provider).reply(history);
+    await make(provider).reply(U, history);
     const sent = provider.calls[0].messages.slice(1);
     expect(sent).toHaveLength(MAX_HISTORY_MESSAGES);
     expect((sent[0] as any).content).toBe('x'.repeat(1200) + '…');
@@ -196,7 +196,7 @@ describe('ChatService', () => {
       new LLMProviderError('Groq HTTP 400: Failed to call a function', 'TOOL_CALL_FAILED', 400),
       text('Your portfolio is worth ₹10,000.')
     ]);
-    const r = await make(provider).reply([{ role: 'user', content: 'value?' }]);
+    const r = await make(provider).reply(U, [{ role: 'user', content: 'value?' }]);
     expect(r.source).toBe('llm');
     expect(provider.calls).toHaveLength(2);
     expect(sleeps).toEqual([]);

@@ -1,20 +1,20 @@
 import { Request, Response } from 'express';
 import { normalizeCategory } from '../config/sectorLookup.js';
 import { ApiError, ErrorDetail } from '../middleware/errorHandler.js';
+import { currentUserId } from '../middleware/auth.js';
 import { ITargetsRepository, TargetAllocation } from '../types/index.js';
 
 export interface TargetsControllerDeps {
   targetsRepo: ITargetsRepository;
-  userId: string;
 }
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
-export function createTargetsController({ targetsRepo, userId }: TargetsControllerDeps) {
+export function createTargetsController({ targetsRepo }: TargetsControllerDeps) {
   return {
     /** GET /api/targets */
-    list: async (_req: Request, res: Response) => {
-      res.json({ targets: await targetsRepo.getTargets(userId) });
+    list: async (req: Request, res: Response) => {
+      res.json({ targets: await targetsRepo.getTargets(currentUserId(req)) });
     },
 
     /**
@@ -24,6 +24,7 @@ export function createTargetsController({ targetsRepo, userId }: TargetsControll
      * Either way, the resulting set may not total more than 100%.
      */
     save: async (req: Request, res: Response) => {
+      const userId = currentUserId(req);
       const payload = req.body;
       if (payload === undefined) {
         throw new ApiError(400, 'INVALID_INPUT', 'Request body is required.');

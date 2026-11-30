@@ -1,6 +1,5 @@
-import request from 'supertest';
 import { useInMemoryMongo } from '../helpers/mongoMemory.js';
-import { buildTestApp, TEST_USER } from '../helpers/testApp.js';
+import { buildTestApp, signedInAgent, SignedInAgent } from '../helpers/testApp.js';
 import { runDigest, startDigestCron, DigestDeps } from '../../src/jobs/weeklyDigest.js';
 
 describe('Weekly digest job', () => {
@@ -8,12 +7,14 @@ describe('Weekly digest job', () => {
 
   let t: ReturnType<typeof buildTestApp>;
   let deps: DigestDeps;
+  let api: SignedInAgent;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     t = buildTestApp();
+    api = await signedInAgent(t.app);
     t.marketData.prices = { TCS: 400, HDFCBANK: 200 };
     deps = {
-      userId: TEST_USER,
+      userId: api.userId,
       holdingsRepo: t.holdingsRepo,
       targetsRepo: t.targetsRepo,
       digestRepo: t.digestRepo,
@@ -23,9 +24,9 @@ describe('Weekly digest job', () => {
   });
 
   const seed = async () => {
-    await request(t.app).post('/api/holdings').send({ stockSymbol: 'TCS', quantity: 20, avgBuyPrice: 300 });
-    await request(t.app).post('/api/holdings').send({ stockSymbol: 'HDFCBANK', quantity: 10, avgBuyPrice: 250 });
-    await request(t.app).post('/api/targets').send([{ category: 'IT', targetPercent: 60 }]);
+    await api.post('/api/holdings').send({ stockSymbol: 'TCS', quantity: 20, avgBuyPrice: 300 });
+    await api.post('/api/holdings').send({ stockSymbol: 'HDFCBANK', quantity: 10, avgBuyPrice: 250 });
+    await api.post('/api/targets').send([{ category: 'IT', targetPercent: 60 }]);
   };
 
   describe('runDigest', () => {
@@ -33,10 +34,10 @@ describe('Weekly digest job', () => {
       await seed();
       const fixed = new Date('2026-03-02T03:30:00.000Z');
       const digest = await runDigest(deps, () => fixed);
-      const analysis = (await request(t.app).get('/api/analysis')).body;
+      const analysis = (await api.get('/api/analysis')).body;
 
       expect(digest).toMatchObject({
-        userId: TEST_USER,
+        userId: api.userId,
         generatedAt: fixed.toISOString(),
         holdingsCount: 2,
         totalValue: analysis.totalValue,
@@ -50,7 +51,7 @@ describe('Weekly digest job', () => {
         unpricedSymbols: []
       });
 
-      const stored = await t.digestRepo.getRecentDigests(TEST_USER, 5);
+      const stored = await t.digestRepo.getRecentDigests(api.userId, 5);
       expect(stored).toHaveLength(1);
       expect(stored[0]).toEqual(digest);
       expect(stored[0]).not.toHaveProperty('_id');
@@ -58,7 +59,7 @@ describe('Weekly digest job', () => {
 
     it('skips (saves nothing) when there are no holdings', async () => {
       expect(await runDigest(deps)).toBeNull();
-      expect(await t.digestRepo.getRecentDigests(TEST_USER, 5)).toEqual([]);
+      expect(await t.digestRepo.getRecentDigests(api.userId, 5)).toEqual([]);
     });
 
     it('still produces a digest with the fallback summary when the LLM is down', async () => {
@@ -77,7 +78,7 @@ describe('Weekly digest job', () => {
       await runDigest(deps, () => new Date('2026-01-12T03:30:00.000Z'));
       await runDigest(deps, () => new Date('2026-01-19T03:30:00.000Z'));
 
-      const all = await request(t.app).get('/api/digests');
+      const all = await api.get('/api/digests');
       expect(all.status).toBe(200);
       expect(all.body.digests.map((d: any) => d.generatedAt)).toEqual([
         '2026-01-19T03:30:00.000Z',
@@ -85,10 +86,10 @@ describe('Weekly digest job', () => {
         '2026-01-05T03:30:00.000Z'
       ]);
 
-      const one = await request(t.app).get('/api/digests?limit=1');
+      const one = await api.get('/api/digests?limit=1');
       expect(one.body.digests).toHaveLength(1);
 
-      const junk = await request(t.app).get('/api/digests?limit=abc');
+      const junk = await api.get('/api/digests?limit=abc');
       expect(junk.body.digests).toHaveLength(3); // default 5
     });
   });

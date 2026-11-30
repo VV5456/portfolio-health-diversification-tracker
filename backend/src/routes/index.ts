@@ -26,6 +26,7 @@ export type ApiDeps = HoldingsControllerDeps &
 
 /**
  * The 6 REST endpoints (+ health). Mounted at /api by app.ts.
+ * Public: /health and /auth/*. Everything else requires a session and works on req.user's data only.
  *   GET  /holdings     POST /holdings     DELETE /holdings/:stockSymbol
  *   GET  /targets      POST /targets
  *   GET  /analysis
@@ -46,8 +47,12 @@ export function createApiRouter(deps: ApiDeps): Router {
     res.status(db ? 200 : 503).json({ status: db ? 'ok' : 'degraded', db: db ? 'connected' : 'disconnected' });
   });
 
-  // Accounts: signup / login / logout / me
+  // Accounts: signup / login / logout / me (public, plus their own per-route auth checks)
   router.use('/auth', createAuthRouter({ ...deps, requireAuth }));
+
+  // Everything registered below needs a logged-in user: secure by default, so a route added
+  // later can't be left public by accident. (Anonymous requests to unknown routes get 401 too.)
+  router.use(requireAuth);
 
   router.get('/holdings', holdings.list);
   router.post('/holdings', holdings.save);

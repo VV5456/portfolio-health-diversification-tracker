@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { useInMemoryMongo } from '../helpers/mongoMemory.js';
-import { buildTestApp } from '../helpers/testApp.js';
+import { buildTestApp, signedInAgent, SignedInAgent } from '../helpers/testApp.js';
 import { ADVICE_REFUSAL } from '../../src/services/chat/chatGuardrail.js';
 import { CHAT_UNAVAILABLE } from '../../src/services/chat/chatService.js';
 
@@ -10,16 +10,18 @@ describe('Chat API (POST /api/chat)', () => {
   useInMemoryMongo();
 
   let t: ReturnType<typeof buildTestApp>;
+  let api: SignedInAgent;
   beforeEach(async () => {
     t = buildTestApp();
+    api = await signedInAgent(t.app);
     t.marketData.prices = { TCS: 400, HDFCBANK: 200, SUNPHARMA: 1000 };
-    await request(t.app).post('/api/holdings').send({ stockSymbol: 'TCS', quantity: 20, avgBuyPrice: 300 });
-    await request(t.app).post('/api/holdings').send({ stockSymbol: 'HDFCBANK', quantity: 10, avgBuyPrice: 250 });
+    await api.post('/api/holdings').send({ stockSymbol: 'TCS', quantity: 20, avgBuyPrice: 300 });
+    await api.post('/api/holdings').send({ stockSymbol: 'HDFCBANK', quantity: 10, avgBuyPrice: 250 });
   });
 
   it('answers a portfolio question grounded in the saved portfolio', async () => {
     t.chatModel.defaultReply = 'IT is 80% of your ₹10,000 portfolio.';
-    const res = await request(t.app).post('/api/chat').send(ask('How much is in IT?'));
+    const res = await api.post('/api/chat').send(ask('How much is in IT?'));
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ reply: 'IT is 80% of your ₹10,000 portfolio.', source: 'llm', toolsUsed: [] });
@@ -43,9 +45,9 @@ describe('Chat API (POST /api/chat)', () => {
     ];
     // Positions only: building the chat context refreshes the price cache (same as loading the dashboard).
     const positions = async () =>
-      (await request(t.app).get('/api/holdings')).body.holdings.map((h: any) => [h.stockSymbol, h.quantity, h.avgBuyPrice]);
+      (await api.get('/api/holdings')).body.holdings.map((h: any) => [h.stockSymbol, h.quantity, h.avgBuyPrice]);
     const before = await positions();
-    const res = await request(t.app).post('/api/chat').send(ask('What if I add ₹5,500 of SUNPHARMA?'));
+    const res = await api.post('/api/chat').send(ask('What if I add ₹5,500 of SUNPHARMA?'));
 
     expect(res.status).toBe(200);
     expect(res.body.source).toBe('llm');
@@ -58,14 +60,14 @@ describe('Chat API (POST /api/chat)', () => {
 
   it('replaces advice with the refusal (source "guardrail")', async () => {
     t.chatModel.defaultReply = 'You should sell TCS and buy HDFCBANK.';
-    const res = await request(t.app).post('/api/chat').send(ask('Should I sell TCS?'));
+    const res = await api.post('/api/chat').send(ask('Should I sell TCS?'));
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ reply: ADVICE_REFUSAL, source: 'guardrail' });
   });
 
   it('returns 200 with a fallback message when the model is down', async () => {
     t.chatModel.queue = [new Error('Groq HTTP 500')];
-    const res = await request(t.app).post('/api/chat').send(ask('hi'));
+    const res = await api.post('/api/chat').send(ask('hi'));
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ reply: CHAT_UNAVAILABLE, source: 'fallback' });
   });
@@ -79,7 +81,7 @@ describe('Chat API (POST /api/chat)', () => {
     [{ messages: [{ role: 'user', content: 'q' }, { role: 'assistant', content: 'a' }] }, 'last message must be from the user'],
     [{ messages: Array.from({ length: 21 }, () => ({ role: 'user', content: 'q' })) }, 'At most 20']
   ])('rejects invalid request %#', async (body, issue) => {
-    const res = await request(t.app).post('/api/chat').send(body);
+    const res = await api.post('/api/chat').send(body);
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('INVALID_INPUT');
     expect(JSON.stringify(res.body.error.details)).toContain(issue);
@@ -88,9 +90,10 @@ describe('Chat API (POST /api/chat)', () => {
 
   it('rate-limits each client and says when to retry', async () => {
     const limited = buildTestApp({ chatRateLimitPerMin: 2 });
-    await request(limited.app).post('/api/chat').send(ask('1')).expect(200);
-    await request(limited.app).post('/api/chat').send(ask('2')).expect(200);
-    const res = await request(limited.app).post('/api/chat').send(ask('3'));
+    const user = await signedInAgent(limited.app, 'limited@example.com');
+    await user.post('/api/chat').send(ask('1')).expect(200);
+    await user.post('/api/chat').send(ask('2')).expect(200);
+    const res = await user.post('/api/chat').send(ask('3'));
 
     expect(res.status).toBe(429);
     expect(res.body.error.code).toBe('RATE_LIMITED');
@@ -100,7 +103,8 @@ describe('Chat API (POST /api/chat)', () => {
 
   it('behind a trusted proxy, limits each visitor separately (X-Forwarded-For)', async () => {
     const proxied = buildTestApp({ chatRateLimitPerMin: 1, trustProxy: 1 });
-    const from = (ip: string) => request(proxied.app).post('/api/chat').set('X-Forwarded-For', ip).send(ask('hi'));
+    const user = await signedInAgent(proxied.app, 'proxied@example.com');
+    const from = (ip: string) => user.post('/api/chat').set('X-Forwarded-For', ip).send(ask('hi'));
     expect((await from('203.0.113.1')).status).toBe(200);
     expect((await from('203.0.113.2')).status).toBe(200); // different visitor, own bucket
     expect((await from('203.0.113.1')).status).toBe(429);

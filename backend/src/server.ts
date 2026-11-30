@@ -45,7 +45,6 @@ async function main() {
   console.log(`[llm] chat chain:    ${chatProvider.labels.join(' → ')}`);
 
   const deps = {
-    userId: DEFAULT_USER_ID,
     holdingsRepo,
     targetsRepo,
     digestRepo: new DigestRepository(),
@@ -53,7 +52,6 @@ async function main() {
     llmService: new LLMService(summaryProvider),
     chatService: new ChatService({
       provider: chatProvider,
-      userId: DEFAULT_USER_ID,
       holdingsRepo,
       targetsRepo,
       marketData
@@ -78,9 +76,10 @@ async function main() {
   });
 
   // Weekly digest (replaces EventBridge + the analyzer Lambda). Same deps, same engine.
+  // Still single-user (the legacy default-user) until the multi-user digest replaces it.
   const digestTask = startDigestCron(
     { enabled: config.enableDigestCron, expression: config.digestCron, timezone: config.digestTimezone },
-    deps
+    { ...deps, userId: DEFAULT_USER_ID }
   );
   console.log(
     digestTask

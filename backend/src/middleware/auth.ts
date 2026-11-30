@@ -1,4 +1,4 @@
-import { RequestHandler } from 'express';
+import { Request, RequestHandler } from 'express';
 import { ApiError } from './errorHandler.js';
 import { IUserRepository, toPublicUser } from '../repositories/userRepository.js';
 import { SESSION_COOKIE, verifySession } from '../services/auth/session.js';
@@ -34,3 +34,13 @@ export const requireVerified: RequestHandler = (req, _res, next) => {
   }
   next();
 };
+
+/**
+ * The authenticated user's id, for data routes. Data is ALWAYS scoped by this id, never by
+ * anything in the URL, body or (for chat) the model's tool arguments, so one user can't
+ * reach another's portfolio by guessing ids.
+ */
+export function currentUserId(req: Request): string {
+  if (!req.user) throw new ApiError(401, 'UNAUTHENTICATED', 'Please log in.');
+  return req.user.id;
+}

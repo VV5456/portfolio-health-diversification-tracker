@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { getSectorForSymbol } from '../config/sectorLookup.js';
 import { ApiError, ErrorDetail } from '../middleware/errorHandler.js';
+import { currentUserId } from '../middleware/auth.js';
 import { MarketDataService } from '../services/marketDataService.js';
 import { Holding, IHoldingsRepository } from '../types/index.js';
 
@@ -10,7 +11,6 @@ const SYMBOL_PATTERN = /^[A-Z0-9&.-]{1,20}$/;
 export interface HoldingsControllerDeps {
   holdingsRepo: IHoldingsRepository;
   marketData: Pick<MarketDataService, 'lookupSymbol'>;
-  userId: string;
 }
 
 export function validateHoldingInput(body: any): ErrorDetail[] {
@@ -34,15 +34,16 @@ export function validateHoldingInput(body: any): ErrorDetail[] {
   return details;
 }
 
-export function createHoldingsController({ holdingsRepo, marketData, userId }: HoldingsControllerDeps) {
+export function createHoldingsController({ holdingsRepo, marketData }: HoldingsControllerDeps) {
   return {
     /** GET /api/holdings */
-    list: async (_req: Request, res: Response) => {
-      res.json({ holdings: await holdingsRepo.getHoldings(userId) });
+    list: async (req: Request, res: Response) => {
+      res.json({ holdings: await holdingsRepo.getHoldings(currentUserId(req)) });
     },
 
     /** POST /api/holdings  (create or update, keyed by stockSymbol) */
     save: async (req: Request, res: Response) => {
+      const userId = currentUserId(req);
       if (req.body === undefined) {
         throw new ApiError(400, 'INVALID_INPUT', 'Request body is required.');
       }
@@ -101,6 +102,7 @@ export function createHoldingsController({ holdingsRepo, marketData, userId }: H
 
     /** DELETE /api/holdings/:stockSymbol */
     remove: async (req: Request, res: Response) => {
+      const userId = currentUserId(req);
       const stockSymbol = String(req.params.stockSymbol || '').trim().toUpperCase();
       const deleted = await holdingsRepo.deleteHolding(userId, stockSymbol);
       if (!deleted) {

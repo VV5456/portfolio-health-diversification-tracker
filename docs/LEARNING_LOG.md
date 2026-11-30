@@ -1042,3 +1042,57 @@ The rule from now on is **a real end-to-end test after every phase**: the browse
 - **A passing UI test can be a false positive.** If the system under test isn't the one you think, everything "works". Verify your test setup (which process, which config) and look for positive evidence, such as the fallback log line.
 - **Test the production build, not just dev.** Helmet's CSP only applies when Express serves the SPA, which is production. Dev (Vite) would never have shown a CSP problem.
 - **Prompts are model-specific contracts.** An instruction one model reads correctly can be ambiguous to another. With failover across vendors, the prompt must be explicit enough for **every** model in the chain, and drills should run the same questions through each.
+
+---
+
+## 31. feat(multi-user): every data route is per-user and requires a session (phase C)
+
+**What changed:**
+- `routes/index.ts`: after `/health` and `/auth`, a single `router.use(requireAuth)` protects **everything registered below it**: holdings, targets, analysis, digests and chat. Anonymous requests get `401 UNAUTHENTICATED`, and so do unknown `/api` routes, which only 404 for a logged-in user.
+- New `currentUserId(req)` in `middleware/auth.ts`. Every controller reads the user from the **session**, not from a startup constant. The `userId` dependency is gone from the holdings, targets, analysis and digest controllers and from `ChatService`.
+- `analysisController`: the price fetcher is now created **per request**, because it writes refreshed prices back to *that user's* holdings.
+- `ChatService.reply(userId, history)`: the chat tools get `userId` from the server. The model's tool arguments can't choose whose data is read.
+- `server.ts`: the weekly digest cron still runs for the legacy `default-user` until the multi-user digest (phase F) replaces it.
+- Tests: `signedInAgent(app, email)` is a supertest **agent** that signs up and keeps the cookie, like a real browser. All API tests now run as a logged-in user. New `isolation.api.test.ts` (21 tests) covers:
+  - anonymous → 401 on every route, including a future one
+  - Bob can't list, delete or overwrite Alice's holdings or targets
+  - a `userId` in the body is ignored
+  - analysis and digests are per user
+  - each chat is grounded in its own portfolio
+  - a tool call that smuggles Alice's id still analyses **Bob's** holdings
+
+**Why:** Phase B added identity. This phase makes data **private**. Before, every request read the single `default-user` portfolio.
+
+**E2E results** (production build served by Express, real local MongoDB, live Yahoo prices, live Groq):
+
+| # | Check | Result |
+|---|---|---|
+| 1 | `npm test`, both builds | ✅ 296/296 (275 + 21 isolation), backend and frontend build |
+| 2 | Mutation check: remove `router.use(requireAuth)` | ✅ The isolation suite fails (21/21), so the tests really depend on it. `currentUserId` is a second layer that 401s on its own. |
+| 3 | Anonymous, live (curl) | ✅ holdings, targets, analysis, digests, chat and an unknown route all return 401. `/api/health` and the SPA (`/`) return 200. |
+| 4 | Logged out in Chrome | ✅ The dashboard shows "Please log in". The old `default-user` portfolio is **no longer visible to anyone**. |
+| 5 | Alice in Chrome (page `fetch` sign-up, then reload) | ✅ The real dashboard renders **her** 2 holdings, her targets and the live AI summary. `document.cookie` has no `piq_session`. |
+| 6 | Bob attacks | ✅ `DELETE /holdings/TCS` (Alice's) returns 404. A body with `userId: <alice's id>` is saved under **Bob**. Bob sees 0 targets and 0 digests. |
+| 7 | Bob's chat in the **widget** (live Groq) | ✅ "You hold HDFCBANK and ITC…". The what-if "add 5 TCS to my portfolio" is built on **Bob's** holdings. Alice's stocks are never mentioned. |
+| 8 | Alice again | ✅ Her holdings are untouched. Her chat lists only INFY and TCS. |
+| 9 | UI regression as Alice | ✅ Adding WIPRO through the form and deleting it through the modal both work, with no console errors. |
+| 10 | Cleanup | ✅ Test accounts and their data are deleted. `default-user` data is unchanged (4 holdings, 5 targets, 2 digests), ready for the phase H migration. |
+
+**Not tested yet, by design:**
+- There is no login page until phase G, so sign-up and login were done through the page's own `fetch`. A real user can't log in from the UI yet. **Don't deploy this branch before phase G.**
+- The digest cron is still single-user (phase F).
+
+**Observed (pre-existing, not caused by this change):** one AI summary was replaced by the rule-based fallback because the model wrote the word "hold" (as in "you hold…"), which is on the banned-advice list. The guardrail is working as designed, but it's a false-positive source to look at alongside the summary cache in phase E.
+
+**Concepts:**
+- **Secure by default.** Put the auth middleware *before* the routes rather than on each route. A route someone adds next month is protected automatically, and forgetting is the common bug.
+- **IDOR (Insecure Direct Object Reference).** This is the classic multi-tenant bug: `DELETE /holdings/TCS` must mean *my* TCS. Every query is filtered by the session's user id, and the client never supplies it. A 404 (not 403) for someone else's object also avoids confirming it exists.
+- **Never trust ids from the client, or from the LLM.** Tool arguments are model output, and a prompt injection could make the model write any id. Tools get identity from the server context, the same way controllers do.
+- **Mutation testing, by hand.** Break the thing a test claims to check and make sure the test goes red. A suite that passes on its first run proves nothing until you've seen it fail.
+
+**How to verify:**
+- `cd backend && npx vitest run tests/api/isolation.api.test.ts` gives 21 passed.
+- Live: `curl -i localhost:4000/api/holdings` gives 401. Sign up with a cookie jar (see entry 29) and the same call gives 200 with only your holdings.
+
+**Interview angle:**
+- *"How do you keep tenants' data separate?"* The user id comes only from the verified session, never from the URL, body or LLM tool arguments. Every repository query is keyed by it, backed by `{userId, …}` unique indexes. Auth is applied router-wide so new routes are protected by default. Isolation tests have two users attack each other's data, including a prompt-injected tool call, and I mutation-checked that the tests fail without the auth middleware.

@@ -1,20 +1,22 @@
 import request from 'supertest';
 import { useInMemoryMongo } from '../helpers/mongoMemory.js';
-import { buildTestApp, TEST_USER } from '../helpers/testApp.js';
+import { buildTestApp, signedInAgent, SignedInAgent } from '../helpers/testApp.js';
 
 describe('Analysis API (/api/analysis) and app plumbing', () => {
   useInMemoryMongo();
 
   let t: ReturnType<typeof buildTestApp>;
+  let api: SignedInAgent;
   beforeEach(async () => {
     t = buildTestApp();
+    api = await signedInAgent(t.app);
     t.marketData.prices = { TCS: 400, HDFCBANK: 200 };
   });
 
   const seed = async () => {
-    await request(t.app).post('/api/holdings').send({ stockSymbol: 'TCS', quantity: 20, avgBuyPrice: 300 }); // 8000
-    await request(t.app).post('/api/holdings').send({ stockSymbol: 'HDFCBANK', quantity: 10, avgBuyPrice: 250 }); // 2000
-    await request(t.app).post('/api/targets').send([
+    await api.post('/api/holdings').send({ stockSymbol: 'TCS', quantity: 20, avgBuyPrice: 300 }); // 8000
+    await api.post('/api/holdings').send({ stockSymbol: 'HDFCBANK', quantity: 10, avgBuyPrice: 250 }); // 2000
+    await api.post('/api/targets').send([
       { category: 'IT', targetPercent: 50 },
       { category: 'Banking', targetPercent: 50 }
     ]);
@@ -22,7 +24,7 @@ describe('Analysis API (/api/analysis) and app plumbing', () => {
 
   it('returns the full analysis contract with the validated LLM summary', async () => {
     await seed();
-    const res = await request(t.app).get('/api/analysis');
+    const res = await api.get('/api/analysis');
 
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
@@ -43,7 +45,7 @@ describe('Analysis API (/api/analysis) and app plumbing', () => {
   it('falls back to the rule-based summary when the LLM fails', async () => {
     await seed();
     t.llm.fail = true;
-    const res = await request(t.app).get('/api/analysis');
+    const res = await api.get('/api/analysis');
     expect(res.status).toBe(200);
     expect(res.body.aiSummarySource).toBe('fallback');
     expect(res.body.aiSummary.length).toBeGreaterThan(0);
@@ -52,7 +54,7 @@ describe('Analysis API (/api/analysis) and app plumbing', () => {
   it('falls back when the LLM output contains advice ("buy")', async () => {
     await seed();
     t.llm.text = 'Your portfolio is up 17%. You should buy more banking stocks to balance it.';
-    const res = await request(t.app).get('/api/analysis');
+    const res = await api.get('/api/analysis');
     expect(res.body.aiSummarySource).toBe('fallback');
     expect(res.body.aiSummary).not.toMatch(/\bbuy\b/i);
   });
@@ -60,7 +62,7 @@ describe('Analysis API (/api/analysis) and app plumbing', () => {
   it('uses cached prices during a provider outage', async () => {
     await seed(); // seeds lastKnownPrice from the lookup
     t.marketData.down = true;
-    const res = await request(t.app).get('/api/analysis');
+    const res = await api.get('/api/analysis');
     expect(res.status).toBe(200);
     expect(res.body.totalValue).toBe(10000);
     expect(res.body.holdings.every((h: any) => h.isPriceCached)).toBe(true);
@@ -70,10 +72,10 @@ describe('Analysis API (/api/analysis) and app plumbing', () => {
     await seed();
     // A holding saved while the provider was down has no cache and no live price.
     t.marketData.down = true;
-    await request(t.app).post('/api/holdings').send({ stockSymbol: 'GHOST', quantity: 1, avgBuyPrice: 10 });
+    await api.post('/api/holdings').send({ stockSymbol: 'GHOST', quantity: 1, avgBuyPrice: 10 });
     t.marketData.down = false;
 
-    const res = await request(t.app).get('/api/analysis');
+    const res = await api.get('/api/analysis');
     expect(res.status).toBe(200);
     expect(res.body.unpricedSymbols).toEqual(['GHOST']);
     expect(res.body.totalValue).toBe(10000);
@@ -83,13 +85,13 @@ describe('Analysis API (/api/analysis) and app plumbing', () => {
   it('refreshes the price cache after a live fetch', async () => {
     await seed();
     t.marketData.prices.TCS = 410;
-    await request(t.app).get('/api/analysis');
-    const tcs = await t.holdingsRepo.getHolding(TEST_USER, 'TCS');
+    await api.get('/api/analysis');
+    const tcs = await t.holdingsRepo.getHolding(api.userId, 'TCS');
     expect(tcs?.lastKnownPrice).toBe(410);
   });
 
   it('empty portfolio -> zeros and the fallback summary, without calling the LLM', async () => {
-    const res = await request(t.app).get('/api/analysis');
+    const res = await api.get('/api/analysis');
     expect(res.status).toBe(200);
     expect(res.body.totalValue).toBe(0);
     expect(res.body.holdings).toEqual([]);
@@ -98,7 +100,7 @@ describe('Analysis API (/api/analysis) and app plumbing', () => {
   });
 
   it('GET /api/health reports DB status', async () => {
-    expect((await request(t.app).get('/api/health')).body).toEqual({ status: 'ok', db: 'connected' });
+    expect((await api.get('/api/health')).body).toEqual({ status: 'ok', db: 'connected' });
 
     const down = buildTestApp({ isDbReady: () => false });
     const res = await request(down.app).get('/api/health');
@@ -107,7 +109,7 @@ describe('Analysis API (/api/analysis) and app plumbing', () => {
   });
 
   it('unknown /api route -> 404 JSON error', async () => {
-    const res = await request(t.app).get('/api/nope?x=1');
+    const res = await api.get('/api/nope?x=1');
     expect(res.status).toBe(404);
     expect(res.body.error).toEqual({ code: 'NOT_FOUND', message: 'Route GET /api/nope does not exist.' });
   });

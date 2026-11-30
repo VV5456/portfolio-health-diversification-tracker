@@ -26,7 +26,6 @@ export interface ChatReply {
 
 export interface ChatServiceDeps {
   provider: ChatProvider;
-  userId: string;
   holdingsRepo: IHoldingsRepository;
   targetsRepo: ITargetsRepository;
   marketData: MarketDataService;
@@ -90,8 +89,12 @@ export class ChatService {
     }
   }
 
-  async reply(history: ChatMessageInput[]): Promise<ChatReply> {
-    const { userId, holdingsRepo, targetsRepo, marketData } = this.deps;
+  /**
+   * @param userId the AUTHENTICATED user (from the session). Tools receive this id from the server;
+   *               nothing the model writes can point them at another user's data.
+   */
+  async reply(userId: string, history: ChatMessageInput[]): Promise<ChatReply> {
+    const { holdingsRepo, targetsRepo, marketData } = this.deps;
 
     // Ground the conversation in the CURRENT portfolio, computed by the same engine as the dashboard.
     const analysis = await computeAnalysis(

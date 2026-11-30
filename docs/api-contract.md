@@ -4,6 +4,8 @@ Base path: **`/api`**. All requests and responses are UTF-8 JSON. In dev the bro
 
 Money is in INR. Percentages are numbers on a 0–100 scale, rounded to 2 decimal places.
 
+**Authentication.** Every endpoint **except `GET /api/health` and `/api/auth/*`** needs a logged-in session (the `piq_session` cookie, see [Accounts](#accounts-apiauth)). Without one the response is `401 UNAUTHENTICATED`, and that includes unknown `/api` routes (they only 404 for a logged-in user). Every request reads and writes **only the logged-in user's data**. The user is taken from the session and never from the URL or body: a `userId` field in a request body is ignored.
+
 ## Error format (every non-2xx response)
 
 ```json
@@ -16,7 +18,8 @@ Money is in INR. Percentages are numbers on a 0–100 scale, rounded to 2 decima
 | 400 | `UNKNOWN_SYMBOL` | New holding whose ticker does not exist on Yahoo (NSE) |
 | 400 | `TARGETS_EXCEED_100` | The resulting target set would total more than 100% |
 | 429 | `RATE_LIMITED` | Too many `POST /api/chat` requests from this client (default 20/min). A `Retry-After` header is set |
-| 404 | `NOT_FOUND` | Unknown `/api` route, or deleting a holding that doesn't exist |
+| 401 | `UNAUTHENTICATED` | No valid session (missing, expired, logged out everywhere, or the account was deleted) |
+| 404 | `NOT_FOUND` | Unknown `/api` route, or deleting a holding that doesn't exist **in your portfolio** (another user's holding is indistinguishable from a missing one) |
 | 500 | `INTERNAL_SERVER_ERROR` | Unexpected error. Details are logged server-side and never returned. |
 
 ---

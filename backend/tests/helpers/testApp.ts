@@ -1,4 +1,5 @@
 import { Express } from 'express';
+import request from 'supertest';
 import { createApp } from '../../src/app.js';
 import { HoldingsRepository } from '../../src/repositories/holdingsRepository.js';
 import { TargetsRepository } from '../../src/repositories/targetsRepository.js';
@@ -9,7 +10,22 @@ import { LLMService } from '../../src/services/llmService.js';
 import { ChatCompletion, ChatProvider, ChatTurn, LLMProvider, ToolDefinition } from '../../src/services/llm/llmProvider.js';
 import { ChatService } from '../../src/services/chat/chatService.js';
 
+/** A plain user id for tests that call jobs/repositories directly (no HTTP, no session). */
 export const TEST_USER = 'test-user';
+export const TEST_PASSWORD = 'correct-horse-battery';
+
+export type SignedInAgent = ReturnType<typeof request.agent> & { userId: string; email: string };
+
+/**
+ * A supertest "browser" that signed up and keeps the session cookie for every later request,
+ * like a real logged-in user. `userId` is the new account's id (for checking the DB directly).
+ */
+export async function signedInAgent(app: Express, email = 'owner@example.com'): Promise<SignedInAgent> {
+  const agent = request.agent(app);
+  const res = await agent.post('/api/auth/signup').send({ email, password: TEST_PASSWORD });
+  if (res.status !== 201) throw new Error(`test signup failed: ${res.status} ${JSON.stringify(res.body)}`);
+  return Object.assign(agent, { userId: String(res.body.user.id), email: res.body.user.email as string });
+}
 
 /**
  * Stand-in for Yahoo Finance: deterministic prices, no network.
@@ -93,14 +109,12 @@ export function buildTestApp(
   const llmService = new LLMService(llm);
   const chatService = new ChatService({
     provider: chatModel,
-    userId: TEST_USER,
     holdingsRepo,
     targetsRepo,
     marketData,
     sleep: async () => {}
   });
   const app: Express = createApp({
-    userId: TEST_USER,
     holdingsRepo,
     targetsRepo,
     digestRepo,

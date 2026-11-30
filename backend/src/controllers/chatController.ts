@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { ApiError, ErrorDetail } from '../middleware/errorHandler.js';
+import { currentUserId } from '../middleware/auth.js';
 import { ChatMessageInput, ChatService } from '../services/chat/chatService.js';
 
 export const MAX_CHAT_MESSAGES = 20;
@@ -44,7 +45,7 @@ export function createChatController({ chatService }: ChatControllerDeps) {
       if (req.body === undefined) throw new ApiError(400, 'INVALID_INPUT', 'Request body is required.');
       const { messages, details } = validateChatInput(req.body);
       if (details.length) throw new ApiError(400, 'INVALID_INPUT', 'Invalid chat request.', details);
-      res.json(await chatService.reply(messages));
+      res.json(await chatService.reply(currentUserId(req), messages));
     }
   };
 }
