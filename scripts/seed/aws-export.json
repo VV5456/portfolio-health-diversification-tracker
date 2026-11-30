@@ -1,0 +1,42 @@
+{
+  "exportedAt": "2026-11-30T04:34:49.710Z",
+  "source": "AWS DynamoDB via deployed API (portfolio-tracker-stack)",
+  "holdings": [
+    {
+      "addedAt": "2026-10-04T12:28:48.166Z",
+      "avgBuyPrice": 3000,
+      "lastFetchedAt": "2026-11-30T04:34:22.716Z",
+      "lastKnownPrice": 4020,
+      "quantity": 10,
+      "sector": "Other",
+      "updatedAt": "2026-11-30T04:34:22.884Z",
+      "userId": "default-user",
+      "stockSymbol": "BSE"
+    },
+    {
+      "addedAt": "2026-10-04T12:29:42.115Z",
+      "avgBuyPrice": 1100,
+      "lastFetchedAt": "2026-11-30T04:34:22.885Z",
+      "lastKnownPrice": 1377,
+      "quantity": 10,
+      "sector": "Energy",
+      "updatedAt": "2026-11-30T04:34:22.978Z",
+      "userId": "default-user",
+      "stockSymbol": "RELIANCE"
+    }
+  ],
+  "targets": [
+    {
+      "targetPercent": 30,
+      "userId": "default-user",
+      "updatedAt": "2026-11-30T04:34:22.014Z",
+      "category": "Banking"
+    },
+    {
+      "targetPercent": 70,
+      "userId": "default-user",
+      "updatedAt": "2026-11-30T04:34:22.014Z",
+      "category": "IT"
+    }
+  ]
+}
