@@ -23,7 +23,7 @@ export class ApiError extends Error {
 }
 
 export const notFoundHandler: RequestHandler = (req, _res, next) => {
-  next(new ApiError(404, 'NOT_FOUND', `Route ${req.method} ${req.path} does not exist.`));
+  next(new ApiError(404, 'NOT_FOUND', `Route ${req.method} ${req.originalUrl.split('?')[0]} does not exist.`));
 };
 
 export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {

@@ -107,8 +107,8 @@ describe('Analysis API (/api/analysis) and app plumbing', () => {
   });
 
   it('unknown /api route -> 404 JSON error', async () => {
-    const res = await request(t.app).get('/api/nope');
+    const res = await request(t.app).get('/api/nope?x=1');
     expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('NOT_FOUND');
+    expect(res.body.error).toEqual({ code: 'NOT_FOUND', message: 'Route GET /api/nope does not exist.' });
   });
 });
