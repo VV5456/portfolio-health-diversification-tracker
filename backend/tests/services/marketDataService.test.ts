@@ -4,8 +4,8 @@ import {
   MarketDataError,
   createProductionPriceFetcher
 } from '../../src/services/marketDataService.js';
-import { HoldingsRepository } from '../../src/db/holdingsRepository.js';
-import { TargetsRepository } from '../../src/db/targetsRepository.js';
+import { IHoldingsRepository as HoldingsRepository } from '../../src/types/index.js';
+import { ITargetsRepository as TargetsRepository } from '../../src/types/index.js';
 import { computeAnalysis } from '../../src/engine/computeAnalysis.js';
 import { Holding } from '../../src/types/index.js';
 
@@ -200,9 +200,9 @@ describe('MarketDataService & Price Cache Integration', () => {
         })
       } as Response);
 
-      // Mock updatePriceCache to reject (e.g. DynamoDB write error)
+      // Mock updatePriceCache to reject (e.g. MongoDB write error)
       vi.mocked(mockHoldingsRepo.updatePriceCache).mockRejectedValueOnce(
-        new Error('DynamoDB write capacity exceeded')
+        new Error('MongoDB write failed')
       );
 
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -213,11 +213,8 @@ describe('MarketDataService & Price Cache Integration', () => {
       expect(priceResult.price).toBe(4000);
       expect(priceResult.isCached).toBe(false);
 
-      // Wait brief tick for async catch block
-      await new Promise((r) => setTimeout(r, 10));
-
       expect(consoleSpy).toHaveBeenCalledWith(
-        'Failed to update price cache for TCS:',
+        '[market-data] failed to update price cache for TCS:',
         expect.any(Error)
       );
       consoleSpy.mockRestore();
@@ -252,6 +249,44 @@ describe('MarketDataService & Price Cache Integration', () => {
       expect(analysis.totalValue).toBe(39000); // 10 * 3900 (cached price)
       expect(analysis.holdings[0].isPriceCached).toBe(true);
       expect(mockHoldingsRepo.updatePriceCache).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('lookupSymbol (validation when saving a holding)', () => {
+    it('returns found with the live price for a real ticker', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ chart: { result: [{ meta: { regularMarketPrice: 2557.6 } }] } })
+      } as Response);
+      const result = await service.lookupSymbol('tcs');
+      expect(result).toMatchObject({ status: 'found', symbol: 'TCS', price: 2557.6 });
+      expect(vi.mocked(fetch).mock.calls[0][0]).toContain('/TCS.NS');
+    });
+
+    it('returns not_found when the provider answers 404', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({}) } as Response);
+      expect(await service.lookupSymbol('FAKEXYZ')).toEqual({ status: 'not_found', symbol: 'FAKEXYZ' });
+    });
+
+    it('returns unavailable (not not_found) on a 5xx so an outage does not block saving', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) } as Response);
+      expect(await service.lookupSymbol('TCS')).toMatchObject({ status: 'unavailable', reason: 'HTTP 503' });
+    });
+
+    it('returns unavailable on a network error', async () => {
+      vi.mocked(fetch).mockRejectedValueOnce(new TypeError('fetch failed'));
+      expect(await service.lookupSymbol('TCS')).toMatchObject({ status: 'unavailable', reason: 'fetch failed' });
+    });
+
+    it('URL-encodes symbols containing special characters (M&M)', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ chart: { result: [{ meta: { regularMarketPrice: 3482 } }] } })
+      } as Response);
+      await service.lookupSymbol('M&M');
+      expect(vi.mocked(fetch).mock.calls[0][0]).toContain('/M%26M.NS');
     });
   });
 });

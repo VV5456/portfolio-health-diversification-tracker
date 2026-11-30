@@ -25,6 +25,8 @@ export interface CalculatedHolding extends Holding {
   gainLossPercent: number;
   weightPercent: number;
   isPriceCached: boolean;
+  /** true when no live or cached price exists; excluded from totals and weights. */
+  isPriceUnavailable?: boolean;
 }
 
 export interface ConcentrationInfo {
@@ -52,6 +54,10 @@ export interface PortfolioAnalysis {
   concentration: ConcentrationInfo;
   targetDrift: TargetDriftItem[];
   aiSummary: string;
+  /** 'llm' = validated model text, 'fallback' = deterministic template. */
+  aiSummarySource?: 'llm' | 'fallback';
+  /** Symbols that could not be priced (left out of totals instead of failing the whole analysis). */
+  unpricedSymbols?: string[];
 }
 
 /**

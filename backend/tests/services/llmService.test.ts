@@ -6,8 +6,8 @@ import { generateFallbackSummary } from '../../src/services/llmFallback.js';
 import { buildLLMPrompt } from '../../src/services/llmPrompt.js';
 import { GroqAdapter } from '../../src/services/llm/groqAdapter.js';
 import { computeAnalysis } from '../../src/engine/computeAnalysis.js';
-import { HoldingsRepository } from '../../src/db/holdingsRepository.js';
-import { TargetsRepository } from '../../src/db/targetsRepository.js';
+import { IHoldingsRepository as HoldingsRepository } from '../../src/types/index.js';
+import { ITargetsRepository as TargetsRepository } from '../../src/types/index.js';
 import { PortfolioAnalysis, Holding } from '../../src/types/index.js';
 
 describe('LLM Explanation Layer (TASK 8 Audit & Hardening)', () => {

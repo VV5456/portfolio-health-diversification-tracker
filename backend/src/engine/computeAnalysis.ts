@@ -1,15 +1,14 @@
-import { HoldingsRepository } from '../db/holdingsRepository.js';
-import { TargetsRepository } from '../db/targetsRepository.js';
 import { normalizeCategory } from '../config/sectorLookup.js';
-import { LLMService } from '../services/llmService.js';
+import { LLMService, ExplanationResult } from '../services/llmService.js';
 import { generateFallbackSummary } from '../services/llmFallback.js';
 import {
   Holding,
-  TargetAllocation,
   CalculatedHolding,
   ConcentrationInfo,
   TargetDriftItem,
-  PortfolioAnalysis
+  PortfolioAnalysis,
+  IHoldingsRepository,
+  ITargetsRepository
 } from '../types/index.js';
 
 export type PriceFetcher = (
@@ -22,15 +21,59 @@ function round(num: number, decimals: number = 2): number {
   return Math.round((num + Number.EPSILON) * factor) / factor;
 }
 
+type PriceOutcome =
+  | { ok: true; price: number; isCached: boolean }
+  | { ok: false };
+
+/**
+ * Resolve one holding's price: live via priceFetcher, else lastKnownPrice, else unavailable.
+ * Never throws, so one bad symbol cannot fail the whole analysis.
+ */
+async function resolvePrice(h: Holding, priceFetcher?: PriceFetcher): Promise<PriceOutcome> {
+  const cached =
+    typeof h.lastKnownPrice === 'number' && Number.isFinite(h.lastKnownPrice) && h.lastKnownPrice > 0
+      ? h.lastKnownPrice
+      : undefined;
+
+  if (priceFetcher) {
+    try {
+      const fetched = await priceFetcher(h.stockSymbol, h);
+      return { ok: true, price: fetched.price, isCached: fetched.isCached };
+    } catch {
+      // fall through to the cached price
+    }
+  }
+
+  return cached !== undefined ? { ok: true, price: cached, isCached: true } : { ok: false };
+}
+
+async function summarize(
+  analysis: Partial<PortfolioAnalysis>,
+  llmService?: LLMService
+): Promise<ExplanationResult> {
+  if (llmService) return llmService.explain(analysis);
+  return { summary: generateFallbackSummary(analysis), source: 'fallback' };
+}
+
+/**
+ * THE single source of truth for portfolio math. Used by GET /api/analysis and the
+ * weekly digest job, so the dashboard and the digest can never disagree.
+ *
+ * Flow: read holdings + targets -> price each holding -> value, invested, gain/loss
+ *       -> weights -> sector breakdown -> concentration -> target drift -> AI summary.
+ */
 export async function computeAnalysis(
   userId: string,
-  holdingsRepo: HoldingsRepository = new HoldingsRepository(),
-  targetsRepo: TargetsRepository = new TargetsRepository(),
+  holdingsRepo: IHoldingsRepository,
+  targetsRepo: ITargetsRepository,
   priceFetcher?: PriceFetcher,
   llmService?: LLMService
 ): Promise<PortfolioAnalysis> {
-  const rawHoldings = await holdingsRepo.getHoldings(userId);
-  const rawTargets = await targetsRepo.getTargets(userId);
+  const [rawHoldings, rawTargets] = await Promise.all([
+    holdingsRepo.getHoldings(userId),
+    targetsRepo.getTargets(userId)
+  ]);
+  const targets = rawTargets || [];
 
   if (!rawHoldings || rawHoldings.length === 0) {
     const emptyAnalysis: Partial<PortfolioAnalysis> = {
@@ -47,117 +90,104 @@ export async function computeAnalysis(
         flag: 'low',
         flagReason: 'Portfolio is empty.'
       },
-      targetDrift: (rawTargets || []).map((t) => ({
+      targetDrift: targets.map((t) => ({
         category: normalizeCategory(t.category),
         targetPercent: t.targetPercent,
         actualPercent: 0,
         driftPercent: round(0 - t.targetPercent, 2)
-      }))
+      })),
+      unpricedSymbols: []
     };
 
-    const aiSummary = llmService
-      ? await llmService.generateExplanation(emptyAnalysis)
-      : generateFallbackSummary(emptyAnalysis);
-
-    return {
-      ...(emptyAnalysis as PortfolioAnalysis),
-      aiSummary
-    };
+    const { summary, source } = await summarize(emptyAnalysis, llmService);
+    return { ...(emptyAnalysis as PortfolioAnalysis), aiSummary: summary, aiSummarySource: source };
   }
 
-  // 1. Fetch prices and calculate per-holding metrics
-  const intermediateHoldings: Array<{
+  // 1. Price every holding in parallel (was sequential: ~N x network latency).
+  const outcomes = await Promise.all(rawHoldings.map((h) => resolvePrice(h, priceFetcher)));
+
+  const priced: Array<{
     holding: Holding;
     currentPrice: number;
     isPriceCached: boolean;
     investedValue: number;
     currentValue: number;
-    gainLoss: number;
-    gainLossPercent: number;
   }> = [];
+  const unpriced: Holding[] = [];
 
-  let unroundedTotalValue = 0;
-  let unroundedTotalInvested = 0;
-
-  for (const h of rawHoldings) {
-    let currentPrice = h.lastKnownPrice || 0;
-    let isPriceCached = true;
-
-    if (priceFetcher) {
-      try {
-        const fetched = await priceFetcher(h.stockSymbol, h);
-        currentPrice = fetched.price;
-        isPriceCached = fetched.isCached;
-      } catch (err) {
-        if (typeof h.lastKnownPrice === 'number' && h.lastKnownPrice > 0) {
-          currentPrice = h.lastKnownPrice;
-          isPriceCached = true;
-        } else {
-          throw err;
-        }
-      }
+  rawHoldings.forEach((h, i) => {
+    const outcome = outcomes[i];
+    if (!outcome.ok) {
+      unpriced.push(h);
+      return;
     }
-
-    const investedValue = h.avgBuyPrice * h.quantity;
-    const currentValue = currentPrice * h.quantity;
-    const gainLoss = currentValue - investedValue;
-    const gainLossPercent = investedValue > 0 ? ((currentValue - investedValue) / investedValue) * 100 : 0;
-
-    unroundedTotalValue += currentValue;
-    unroundedTotalInvested += investedValue;
-
-    intermediateHoldings.push({
+    priced.push({
       holding: h,
-      currentPrice,
-      isPriceCached,
-      investedValue,
-      currentValue,
-      gainLoss,
-      gainLossPercent
+      currentPrice: outcome.price,
+      isPriceCached: outcome.isCached,
+      investedValue: h.avgBuyPrice * h.quantity,
+      currentValue: outcome.price * h.quantity
     });
-  }
+  });
 
-  const totalValue = round(unroundedTotalValue, 2);
-  const totalInvested = round(unroundedTotalInvested, 2);
+  // 2. Totals (priced holdings only, so value and cost basis stay comparable).
+  const totalValue = round(priced.reduce((s, p) => s + p.currentValue, 0), 2);
+  const totalInvested = round(priced.reduce((s, p) => s + p.investedValue, 0), 2);
   const totalGainLoss = round(totalValue - totalInvested, 2);
   const gainLossPercent = totalInvested > 0 ? round((totalGainLoss / totalInvested) * 100, 2) : 0;
 
-  // 2. Calculate holding weight percentages and build calculated holdings list
-  const calculatedHoldings: CalculatedHolding[] = intermediateHoldings.map((item) => {
-    const weightPercent = totalValue > 0 ? round((item.currentValue / totalValue) * 100, 2) : 0;
-
+  // 3. Per-holding metrics and weights.
+  const pricedHoldings: CalculatedHolding[] = priced.map((p) => {
+    const gainLoss = p.currentValue - p.investedValue;
     return {
-      userId: item.holding.userId,
-      stockSymbol: item.holding.stockSymbol,
-      quantity: item.holding.quantity,
-      avgBuyPrice: item.holding.avgBuyPrice,
-      sector: normalizeCategory(item.holding.sector),
-      currentPrice: round(item.currentPrice, 2),
-      investedValue: round(item.investedValue, 2),
-      currentValue: round(item.currentValue, 2),
-      gainLoss: round(item.gainLoss, 2),
-      gainLossPercent: round(item.gainLossPercent, 2),
-      weightPercent,
-      isPriceCached: item.isPriceCached,
-      addedAt: item.holding.addedAt,
-      updatedAt: item.holding.updatedAt
+      userId: p.holding.userId,
+      stockSymbol: p.holding.stockSymbol,
+      quantity: p.holding.quantity,
+      avgBuyPrice: p.holding.avgBuyPrice,
+      sector: normalizeCategory(p.holding.sector),
+      currentPrice: round(p.currentPrice, 2),
+      investedValue: round(p.investedValue, 2),
+      currentValue: round(p.currentValue, 2),
+      gainLoss: round(gainLoss, 2),
+      gainLossPercent: p.investedValue > 0 ? round((gainLoss / p.investedValue) * 100, 2) : 0,
+      weightPercent: totalValue > 0 ? round((p.currentValue / totalValue) * 100, 2) : 0,
+      isPriceCached: p.isPriceCached,
+      addedAt: p.holding.addedAt,
+      updatedAt: p.holding.updatedAt
     };
   });
 
-  // 3. Sector Breakdown calculation
-  const sectorValueMap: Record<string, number> = {};
-  for (const item of intermediateHoldings) {
-    const sector = normalizeCategory(item.holding.sector);
-    sectorValueMap[sector] = (sectorValueMap[sector] || 0) + item.currentValue;
-  }
+  const unpricedHoldings: CalculatedHolding[] = unpriced.map((h) => ({
+    userId: h.userId,
+    stockSymbol: h.stockSymbol,
+    quantity: h.quantity,
+    avgBuyPrice: h.avgBuyPrice,
+    sector: normalizeCategory(h.sector),
+    currentPrice: 0,
+    investedValue: round(h.avgBuyPrice * h.quantity, 2),
+    currentValue: 0,
+    gainLoss: 0,
+    gainLossPercent: 0,
+    weightPercent: 0,
+    isPriceCached: false,
+    isPriceUnavailable: true,
+    addedAt: h.addedAt,
+    updatedAt: h.updatedAt
+  }));
 
+  // 4. Sector breakdown (% of total current value).
+  const sectorValueMap: Record<string, number> = {};
+  for (const p of priced) {
+    const sector = normalizeCategory(p.holding.sector);
+    sectorValueMap[sector] = (sectorValueMap[sector] || 0) + p.currentValue;
+  }
   const sectorBreakdown: Record<string, number> = {};
   for (const [sec, val] of Object.entries(sectorValueMap)) {
     sectorBreakdown[sec] = totalValue > 0 ? round((val / totalValue) * 100, 2) : 0;
   }
 
-  // 4. Concentration analysis
-  const sortedWeights = [...calculatedHoldings].sort((a, b) => b.weightPercent - a.weightPercent);
+  // 5. Concentration: top-1 and top-3 weights, rated by top-3.
+  const sortedWeights = [...pricedHoldings].sort((a, b) => b.weightPercent - a.weightPercent);
   const top1Percent = sortedWeights.length > 0 ? sortedWeights[0].weightPercent : 0;
   const top1Symbol = sortedWeights.length > 0 ? sortedWeights[0].stockSymbol : null;
   const top3Percent = round(
@@ -165,9 +195,8 @@ export async function computeAnalysis(
     2
   );
 
-  let flag: 'low' | 'moderate' | 'high' = 'low';
+  let flag: ConcentrationInfo['flag'] = 'low';
   let flagReason = 'Portfolio concentration is well balanced.';
-
   if (top3Percent > 60) {
     flag = 'high';
     flagReason = 'Top 3 holdings make up over 60% of the portfolio.';
@@ -175,54 +204,55 @@ export async function computeAnalysis(
     flag = 'moderate';
     flagReason = 'Top 3 holdings make up over 40% of the portfolio.';
   }
+  const concentration: ConcentrationInfo = { top1Percent, top3Percent, top1Symbol, flag, flagReason };
 
-  const concentration: ConcentrationInfo = {
-    top1Percent,
-    top3Percent,
-    top1Symbol,
-    flag,
-    flagReason
-  };
-
-  // 5. Target Drift
-  const targetDrift: TargetDriftItem[] = (rawTargets || []).map((t) => {
+  // 6. Target drift = actual % - target %, only for categories that have a target.
+  const targetDrift: TargetDriftItem[] = targets.map((t) => {
     const category = normalizeCategory(t.category);
-    const targetPercent = t.targetPercent;
     const actualPercent = sectorBreakdown[category] || 0;
-    const driftPercent = round(actualPercent - targetPercent, 2);
-
     return {
       category,
-      targetPercent,
+      targetPercent: t.targetPercent,
       actualPercent,
-      driftPercent
+      driftPercent: round(actualPercent - t.targetPercent, 2)
     };
   });
 
+  const unpricedSymbols = unpriced.map((h) => h.stockSymbol);
   const partialAnalysis: Partial<PortfolioAnalysis> = {
     totalValue,
     totalInvested,
     totalGainLoss,
     gainLossPercent,
-    holdings: calculatedHoldings,
+    holdings: pricedHoldings,
     sectorBreakdown,
     concentration,
     targetDrift
   };
 
-  const aiSummary = llmService
-    ? await llmService.generateExplanation(partialAnalysis)
-    : generateFallbackSummary(partialAnalysis);
+  // 7. Plain-language summary from the COMPUTED numbers only.
+  let explanation: ExplanationResult;
+  if (pricedHoldings.length === 0) {
+    explanation = {
+      summary:
+        'Current prices are unavailable for every holding, so portfolio value, weights and drift cannot be calculated right now. Please check the stock symbols or try again later.',
+      source: 'fallback'
+    };
+  } else {
+    explanation = await summarize(partialAnalysis, llmService);
+  }
 
   return {
     totalValue,
     totalInvested,
     totalGainLoss,
     gainLossPercent,
-    holdings: calculatedHoldings,
+    holdings: [...pricedHoldings, ...unpricedHoldings],
     sectorBreakdown,
     concentration,
     targetDrift,
-    aiSummary
+    aiSummary: explanation.summary,
+    aiSummarySource: explanation.source,
+    unpricedSymbols
   };
 }

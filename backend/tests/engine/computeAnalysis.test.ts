@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { computeAnalysis, PriceFetcher } from '../../src/engine/computeAnalysis.js';
-import { HoldingsRepository } from '../../src/db/holdingsRepository.js';
-import { TargetsRepository } from '../../src/db/targetsRepository.js';
+import { IHoldingsRepository as HoldingsRepository } from '../../src/types/index.js';
+import { ITargetsRepository as TargetsRepository } from '../../src/types/index.js';
 import { Holding, TargetAllocation } from '../../src/types/index.js';
 
 describe('Portfolio Analysis Engine (computeAnalysis)', () => {
@@ -314,5 +314,73 @@ describe('Portfolio Analysis Engine (computeAnalysis)', () => {
     expect(result.totalInvested).toBe(0);
     expect(result.holdings[0].gainLossPercent).toBe(0);
     expect(Number.isNaN(result.gainLossPercent)).toBe(false);
+  });
+
+  describe('Per-holding failure isolation (audit finding #2)', () => {
+    const base = { userId: 'u', addedAt: 't', updatedAt: 't' };
+
+    it('excludes an unpriceable holding from totals instead of failing the whole analysis', async () => {
+      vi.mocked(mockHoldingsRepo.getHoldings).mockResolvedValue([
+        { ...base, stockSymbol: 'TCS', quantity: 10, avgBuyPrice: 100, sector: 'IT' },
+        { ...base, stockSymbol: 'FAKEXYZ', quantity: 5, avgBuyPrice: 50, sector: 'Other' }
+      ]);
+      vi.mocked(mockTargetsRepo.getTargets).mockResolvedValue([]);
+      const priceFetcher: PriceFetcher = vi.fn(async (symbol: string) => {
+        if (symbol === 'FAKEXYZ') throw new Error('PRICE_UNAVAILABLE');
+        return { price: 120, isCached: false };
+      });
+
+      const a = await computeAnalysis('u', mockHoldingsRepo, mockTargetsRepo, priceFetcher);
+
+      expect(a.totalValue).toBe(1200);
+      expect(a.totalInvested).toBe(1000);
+      expect(a.gainLossPercent).toBe(20);
+      expect(a.sectorBreakdown).toEqual({ IT: 100 });
+      expect(a.unpricedSymbols).toEqual(['FAKEXYZ']);
+      const fake = a.holdings.find((h) => h.stockSymbol === 'FAKEXYZ')!;
+      expect(fake).toMatchObject({ isPriceUnavailable: true, currentValue: 0, weightPercent: 0 });
+      expect(a.holdings.find((h) => h.stockSymbol === 'TCS')!.weightPercent).toBe(100);
+    });
+
+    it('returns a clear fallback summary when no holding can be priced', async () => {
+      vi.mocked(mockHoldingsRepo.getHoldings).mockResolvedValue([
+        { ...base, stockSymbol: 'FAKEXYZ', quantity: 5, avgBuyPrice: 50, sector: 'Other' }
+      ]);
+      vi.mocked(mockTargetsRepo.getTargets).mockResolvedValue([]);
+      const a = await computeAnalysis('u', mockHoldingsRepo, mockTargetsRepo, vi.fn().mockRejectedValue(new Error('down')));
+      expect(a.totalValue).toBe(0);
+      expect(a.unpricedSymbols).toEqual(['FAKEXYZ']);
+      expect(a.aiSummary).toContain('Current prices are unavailable');
+      expect(a.aiSummarySource).toBe('fallback');
+    });
+
+    it('fetches prices in parallel, not one after another', async () => {
+      vi.mocked(mockHoldingsRepo.getHoldings).mockResolvedValue(
+        ['A', 'B', 'C', 'D'].map((s) => ({ ...base, stockSymbol: s, quantity: 1, avgBuyPrice: 1, sector: 'IT' }))
+      );
+      vi.mocked(mockTargetsRepo.getTargets).mockResolvedValue([]);
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const priceFetcher: PriceFetcher = async () => {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, 5));
+        inFlight--;
+        return { price: 1, isCached: false };
+      };
+      await computeAnalysis('u', mockHoldingsRepo, mockTargetsRepo, priceFetcher);
+      expect(maxInFlight).toBe(4);
+    });
+
+    it('reports aiSummarySource from the LLM service', async () => {
+      vi.mocked(mockHoldingsRepo.getHoldings).mockResolvedValue([
+        { ...base, stockSymbol: 'TCS', quantity: 1, avgBuyPrice: 1, sector: 'IT', lastKnownPrice: 2 }
+      ]);
+      vi.mocked(mockTargetsRepo.getTargets).mockResolvedValue([]);
+      const llm = { explain: vi.fn().mockResolvedValue({ summary: 'One. Two.', source: 'llm' }) } as any;
+      const a = await computeAnalysis('u', mockHoldingsRepo, mockTargetsRepo, undefined, llm);
+      expect(a).toMatchObject({ aiSummary: 'One. Two.', aiSummarySource: 'llm' });
+      expect(llm.explain.mock.calls[0][0].holdings).toHaveLength(1);
+    });
   });
 });

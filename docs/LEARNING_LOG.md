@@ -160,3 +160,37 @@ cd backend && npx vitest run tests/services   # 39 passed
   If validation fails, we return a deterministic template built from the same numbers.
 - *"Why not just trust the prompt?"* Prompts are probabilistic and validators are deterministic. The prompt lowers the failure rate, and the validator guarantees what the user sees.
 - *"What does the LLM receive?"* Only the *computed* analysis: totals, sector weights, concentration and drift. It never receives raw holdings, so it has no reason or room to invent figures.
+
+---
+
+## 6. refactor(engine): isolate per-holding price failures, parallel pricing, drop Lambda handlers
+
+**What changed:**
+- **`backend/src/engine/computeAnalysis.ts`:**
+  - depends on `IHoldingsRepository` / `ITargetsRepository`
+  - prices holdings in parallel
+  - never throws because of a single holding
+  - returns `aiSummarySource` and `unpricedSymbols`
+- **`backend/src/services/marketDataService.ts`:**
+  - new `lookupSymbol()` that tells *not found* apart from *provider down*
+  - URL-encodes symbols (`M&M`)
+  - the price-cache write is now awaited and its failure is non-fatal
+- **`backend/src/types/index.ts`:** new fields `isPriceUnavailable`, `aiSummarySource` and `unpricedSymbols`.
+- **Deleted:** `backend/src/handlers/*` (the 7 Lambda handlers), `backend/src/db/*Repository.ts` (DynamoDB) and their tests. The Express layer replaces them in the next commit.
+- **Tests:** new engine tests for failure isolation, parallelism and summary source, plus 5 `lookupSymbol` tests.
+
+**Why:** These fix audit findings #2 (one bad ticker caused a 502 for the whole portfolio), #3 (inconsistent UI) and #13 (3.5 s latency from sequential price fetches).
+
+**Concepts:**
+- **Graceful degradation.** `resolvePrice()` tries the live price, then the cached `lastKnownPrice`, then gives up and reports "unavailable". It *never throws*. The holding is still listed, flagged `isPriceUnavailable`, and left out of the totals, so the totals stay mathematically consistent: value and cost basis cover the same set of holdings.
+- **`Promise.all` for independent I/O.** Fetching N prices one after another takes N × latency. Fetching them concurrently takes about max(latency). A test proves concurrency by counting in-flight calls (`maxInFlight === 4`).
+- **Classifying errors.** A Yahoo **404** means the ticker doesn't exist, which is the user's mistake, so the save should return 400. A **5xx, timeout or network error** means the provider is down, which is not the user's fault, so the save should still go through. Treating both the same would either let garbage in or lock users out during an outage.
+- **Centralized computation.** `computeAnalysis` is the *only* place portfolio math lives. Both the `/api/analysis` route and the weekly digest call it, so they can never disagree.
+- **Behaviour-preserving refactor.** The original 8 engine tests (concentration thresholds, drift scope, zero-cost basis and so on) still pass unchanged. That is the evidence the math didn't change.
+
+**How to verify:** `cd backend && npx vitest run` gives 68 passed.
+
+**Interview angle:**
+- *"How does concentration risk work?"* Weight = holding value ÷ total value. Sort the weights and take top-1 and the sum of the top-3. The top-3 sum is rated as follows: above 60% is **high**, above 40% is **moderate**, otherwise **low**.
+- *"How does drift work?"* For each sector with a target, drift = actual % − target %. Positive means overweight, negative means underweight.
+- *"What happens when the market data API is down?"* Each holding falls back to `lastKnownPrice`, which is saved after every successful fetch, and the UI marks it as "cached". Only a holding that has *never* been priced is left out, and it is listed in `unpricedSymbols`.
