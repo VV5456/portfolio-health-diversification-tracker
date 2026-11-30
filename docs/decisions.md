@@ -1,9 +1,11 @@
 # Architectural Decisions & Compliance Matrix
 
+> **Nov 2026: the project moved from AWS serverless to MERN.** ADR-1, ADR-3 and ADR-8 are **superseded** by ADR-9 to ADR-12 (at the end of section 1). ADR-2, 4, 5, 6 and 7 still apply, with the storage and provider names updated. The compliance matrix in section 2 describes the original AWS design and is kept for history.
+
 ## 1. Summary of Architectural Decisions (ADRs)
 
 ### ADR-1: Application Stack & Runtime Selection
-* **Status:** Approved Decision
+* **Status:** Superseded by ADR-9 (MERN)
 * **Context:** Need a reliable, type-safe stack for backend Lambdas and a fast, responsive frontend UI with modern utility-first styling.
 * **Decision:**
   * **Backend:** Node.js 20.x runtime with TypeScript. TypeScript guarantees type safety across domain models, API DTOs, calculation engine outputs, and DynamoDB items.
@@ -22,7 +24,7 @@
 ---
 
 ### ADR-3: Dual LLM Provider Architecture (Gemini Dev / Bedrock Production)
-* **Status:** Implemented Decision (TASK 8)
+* **Status:** Superseded by ADR-10 (Groq only). The `LLMProvider` interface, validator and fallback described here are kept.
 * **Context:** Development environment uses Google Gemini via `@google/genai` SDK (`gemini-2.5-flash`); AWS production environment uses Amazon Bedrock (`@aws-sdk/client-bedrock-runtime` via `ConverseCommand` targeting `anthropic.claude-3-haiku-20240307-v1:0`). Prompt structure and defensive validation must be identical across both environments.
 * **Decision:** Implement an `LLMProvider` interface with `GeminiAdapter` (`backend/src/services/llm/geminiAdapter.ts`) and `BedrockAdapter` (`backend/src/services/llm/bedrockAdapter.ts`) selected via `LLM_PROVIDER=gemini|bedrock` environment variable. All LLM responses pass through defensive keyword validation (`llmValidator.ts`) and sentence count bounds checks (2–4 sentences), falling back to safe deterministic summary templates (`llmFallback.ts`) if validation fails or API errors occur.
 * **Impact:** Zero code drift when transitioning from local Gemini prototyping to production Amazon Bedrock deployment. Absolute protection against non-compliant investment advice or unhandled model failures.
@@ -66,7 +68,7 @@
 ---
 
 ### ADR-8: Database & AWS SAM Infrastructure Foundation (TASK 2)
-* **Status:** Implemented Decision
+* **Status:** Superseded by ADR-9 (MongoDB). The SAM template was removed from the repo, and the deployed stack is torn down separately (see `e2e-report.md`).
 * **Context:** Infrastructure definition for DynamoDB database structures and serverless compute handlers required for MVP foundation.
 * **Decision:**
   * Defined `PortfolioHoldings` table (PK: `userId`, SK: `stockSymbol`) with support for price caching (`lastKnownPrice`, `lastFetchedAt`) in `infra/template.yaml`.
@@ -74,6 +76,58 @@
   * Excluded `SnapshotsTable` from `infra/template.yaml` to strictly enforce MVP scope boundaries (Snapshots infrastructure will be added if historical tracking is introduced post-MVP).
   * Wired API Gateway HTTP API and 7 serverless Lambda function scaffolding routes with least-privilege IAM policies (`DynamoDBReadPolicy`, `DynamoDBCrudPolicy`, Bedrock InvokeModel statement).
 * **Impact:** Clean, minimal Infrastructure-as-Code (IaC) setup using AWS SAM adhering strictly to MVP boundary rules without unneeded resources.
+
+---
+
+### ADR-9: Migrate from AWS serverless to MERN (MongoDB, Express, React, Node)
+* **Status:** Accepted (Nov 2026)
+* **Context:** The AWS deployment kept billing while it was idle, and an E2E audit showed the Bedrock path had **never worked**: every summary was the fallback. The owner also wanted a stack they can explain end to end in interviews and run locally without a cloud account.
+* **Decision:**
+  * **Express 5** replaces API Gateway and the 7 Lambdas. Controllers are thin. `createApp(deps)` is kept separate from `server.ts`, which is the composition root.
+  * **MongoDB 7 / Mongoose 8** replaces DynamoDB. Unique compound indexes `{userId, stockSymbol}` and `{userId, category}` reproduce the old partition and sort keys.
+  * **Persistence sits behind interfaces** (`IHoldingsRepository`, `ITargetsRepository`, `IDigestRepository`), so the engine and controllers don't know about Mongo.
+  * **React is unchanged** apart from fixes. It calls a relative `/api`: a Vite proxy forwards it in dev, and Express serves the SPA in production.
+  * **Local dev:** Mongo runs in Docker Compose. **Production:** one Node web service plus MongoDB Atlas (see `DEPLOY.md`).
+* **Consequences:**
+  * Cost is $0 locally and on free tiers.
+  * Express is a long-running process, unlike Lambda, which scales to zero. Cron runs in-process (see ADR-11).
+  * The analysis engine, market-data service and LLM guardrail moved over unchanged, apart from bug fixes, and their tests carried over.
+
+---
+
+### ADR-10: Groq as the only LLM provider
+* **Status:** Accepted (Nov 2026). Supersedes ADR-3.
+* **Context:** Bedrock failed in production, and keeping two providers (Gemini for dev, Bedrock for prod) doubled the configuration and failure modes.
+* **Decision:**
+  * **One adapter.** `GroqAdapter implements LLMProvider` calls Groq's OpenAI-compatible `POST /openai/v1/chat/completions` using built-in `fetch`, with no SDK.
+  * **Model.** The default is `qwen/qwen3.8-27b`, configurable through `GROQ_MODEL`. `llama-3.3-70b-versatile` had been retired by Groq.
+  * **Request settings.** `temperature 0.2` and `max_completion_tokens 1024`. Reasoning is hidden (`reasoning_format: hidden` for Qwen, `reasoning_effort: low` for gpt-oss), and any `<think>` block is stripped.
+  * **Errors.** These are typed as `LLMProviderError` with codes `NOT_CONFIGURED`, `TIMEOUT`, `NETWORK_ERROR`, `HTTP_ERROR` and `MALFORMED_RESPONSE`. The key never appears in error messages or logs.
+  * **Visibility.** `LLMService.explain()` returns `source: 'llm' | 'fallback'` and a reason, and the API exposes `aiSummarySource`, so a silently broken provider (the Bedrock failure mode) is visible immediately.
+* **Consequences:** It is free-tier friendly and fast. Swapping providers means writing one new adapter.
+
+---
+
+### ADR-11: Weekly digest with node-cron, stored in MongoDB
+* **Status:** Accepted (Nov 2026). Replaces the EventBridge rule plus the analyzer Lambda, which was a stub.
+* **Decision:**
+  * `startDigestCron()` schedules `runDigest()` in the API process. The default is `0 9 * * 1` in `Asia/Kolkata`, with `noOverlap`. An invalid expression stops startup with a clear error.
+  * `runDigest()` calls the **same** `computeAnalysis` as `GET /api/analysis` and saves a snapshot to `digests`, which `GET /api/digests` reads.
+  * `npm run digest` runs one immediately.
+  * Email delivery (the original SES/SNS idea) is out of scope. Snapshots can be emailed later.
+* **Consequences:** With more than one API instance, the job would run once per instance. The fix would be a single worker, a DB lock or a platform cron job. That's acceptable for a single-instance app.
+
+---
+
+### ADR-12: Degrade per holding instead of failing the whole analysis
+* **Status:** Accepted (Nov 2026). Amends ADR-4.
+* **Context:** On AWS, one unknown ticker with no cached price made `GET /analysis` return 502 for the whole portfolio (audit #2).
+* **Decision:**
+  * **On save:** a *new* symbol is checked with Yahoo. A 404 gives 400 `UNKNOWN_SYMBOL`. If the provider is down, the holding is saved with `warnings`.
+  * **On analysis:** prices resolve live, then cached, then unavailable, and this never throws. Unavailable holdings are flagged (`isPriceUnavailable`), listed in `unpricedSymbols`, and excluded from **both** value and cost basis, so the totals stay consistent.
+  * **Pricing runs in parallel**, at most 6 at a time, through `mapWithConcurrency`. Unbounded bursts to Yahoo caused failures.
+  * **Price-cache writes** use `updateOne` without upsert, so they can never create a ghost holding.
+* **Consequences:** The dashboard always loads. The UI shows exactly what is missing and why.
 
 ---
 

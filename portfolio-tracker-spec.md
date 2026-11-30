@@ -1,4 +1,7 @@
 # Portfolio Health & Diversification Tracker
+
+> **Stack note (Nov 2026):** The product behaviour in this spec still applies: calculations, guardrails, views and the demo requirements. The **implementation stack changed**: AWS Lambda / API Gateway / DynamoDB / Bedrock / EventBridge became **Express / MongoDB / Groq / node-cron**. Where this document names AWS services, read them as their MERN equivalents in `docs/STUDY_GUIDE.md` (AWS → MERN mapping) and `docs/decisions.md` ADR-9 to ADR-12.
+
 ### Full Project Specification — Architecture, Data, Code, and Deployment
 
 > **Purpose of this document:** This is a self-contained reference for the entire project. It is written so that any LLM (Gemini, Claude, GPT, etc.) or any human collaborator can read it cold and understand exactly what to build, why, and how the pieces connect. Paste this whole document as context when prompting an AI coding tool (e.g. Antigravity) to build or extend any part of the system.
