@@ -1,24 +1,42 @@
 {
-  "name": "portfolio-tracker-backend",
+  "name": "portfolioiq-backend",
   "version": "0.1.0",
-  "description": "Backend services and serverless handlers for Portfolio Health Tracker",
-  "main": "dist/index.js",
+  "description": "PortfolioIQ API: Express + MongoDB + Groq",
+  "main": "dist/server.js",
   "type": "commonjs",
   "scripts": {
+    "dev": "tsx watch src/server.ts",
     "build": "tsc",
-    "test": "vitest run"
+    "start": "node dist/server.js",
+    "test": "vitest run",
+    "seed": "tsx src/scripts/seed.ts",
+    "digest": "tsx src/scripts/runDigest.ts"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.650.0",
     "@aws-sdk/client-dynamodb": "^3.650.0",
     "@aws-sdk/lib-dynamodb": "^3.650.0",
-    "@google/genai": "^2.23.0"
+    "@google/genai": "^2.23.0",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "mongoose": "^8.24.11",
+    "node-cron": "^4.6.0"
   },
   "devDependencies": {
     "@types/aws-lambda": "^8.10.145",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
     "@types/node": "^20.16.5",
+    "@types/supertest": "^7.2.1",
     "aws-sdk-client-mock": "^4.1.0",
+    "mongodb-memory-server": "^11.4.0",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.15",
     "typescript": "^5.6.2",
     "vitest": "^2.1.1"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

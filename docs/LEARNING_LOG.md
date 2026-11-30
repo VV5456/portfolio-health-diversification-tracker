@@ -54,3 +54,30 @@ docker exec portfolioiq-mongo mongosh --quiet --eval "db.version()"   # -> 7.0.x
 
 **Interview angle:**
 - *"Why MongoDB over Postgres here?"* The data is small, document-shaped JSON with no cross-entity joins: holdings, targets and digests. Mongo maps one-to-one onto the API's JSON, and Mongoose gives schema validation. If we later added multi-user accounting with transactions across tables, Postgres would be the better fit.
+
+---
+
+## 3. feat(backend): env config, MongoDB connection and MERN dependencies
+
+**What changed:**
+- `backend/src/config/env.ts`: `loadEnv()` and a typed `getConfig()`.
+- `backend/src/db/mongo.ts`: `connectMongo()`, `disconnectMongo()` and `isMongoConnected()`.
+- `backend/.env.example`: every setting, documented.
+- `backend/package.json`:
+  - new dependencies: `express@5`, `mongoose@8`, `cors`, `dotenv`, `node-cron`
+  - new dev dependencies: `supertest`, `mongodb-memory-server`, `tsx`, plus type packages
+  - new scripts: `dev`, `start`, `seed` and `digest`
+
+**Why:** On Lambda, AWS injected the configuration (env vars in the SAM template) and the SDK found the database through IAM. On our own server we have to load config ourselves and open one long-lived database connection.
+
+**Concepts:**
+- **12-factor config.** Everything that changes between environments goes in env vars: DB URI, API key, port, cron schedule. `getConfig()` is the only place that reads `process.env`, and it applies defaults, so the rest of the code receives a typed object.
+- **Why `loadEnv()` is not called on import.** If the `.env` file loaded whenever any module was imported, unit tests would pick up your real Groq key and start making network calls. Only entry points (`server.ts` and the scripts) call it.
+- **Connection lifecycle: Lambda vs server.** Lambda could create a client per cold start. An Express server opens **one** connection pool at startup and reuses it for every request. Mongoose *buffers* queries until the connection is ready.
+- **`syncIndexes()`** makes Mongo build the unique indexes declared in our schemas before the first write.
+- **`tsx`** runs TypeScript directly in dev (`tsx watch` restarts on save). Production runs the compiled JavaScript with `node dist/server.js`.
+
+**How to verify:** `cd backend && npx tsc --noEmit` should print no errors.
+
+**Interview angle:**
+- *"Where do secrets live?"* In `backend/.env`, which git ignores (`.env.example` documents the names). On a host like Render they are dashboard env vars. Secrets never go in the frontend bundle, because anything Vite bundles is public.
