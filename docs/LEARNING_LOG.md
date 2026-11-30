@@ -328,3 +328,43 @@ Before committing, I checked every one of the 58 symbols against `https://query1
 **Interview angle:**
 - *"How did you replace EventBridge?"* With node-cron inside the Express server. It's the same idea, a cron expression triggering a function, but it runs in-process. I explain the trade-off: it would double-fire with multiple instances, and the fix is a distributed lock or an external scheduler.
 - *"Why save digests rather than just email them?"* A stored snapshot gives history ("how did my concentration change week to week?") and can be emailed or shown later. Email is a delivery channel that can be layered on top.
+
+---
+
+## 11. feat(seed): demo portfolio and AWS-data restore script
+
+**What changed:**
+- **`backend/src/scripts/seedData.ts`:**
+  - `DEMO_PORTFOLIO`: 5 holdings across 4 sectors (TCS, INFY, HDFCBANK, RELIANCE and ITC), plus 5 targets that include Pharmaceuticals, a sector with no holdings.
+  - `seedDatabase()`: an idempotent loader that also seeds each holding's price cache from a live lookup.
+- **`backend/src/scripts/seed.ts`:**
+  - `npm run seed` loads the demo.
+  - `npm run seed -- --aws` restores the 2 holdings and 2 targets exported from the old DynamoDB tables (`scripts/seed/aws-export.json`).
+- **`backend/tests/scripts/seedData.test.ts`:** 4 tests.
+
+**Why:** The spec's demo needs 4–5 holdings, at least 3 sectors and targets that differ from actual weights. Anyone cloning the repo, including you in an interview, gets a meaningful dashboard with one command. The `--aws` option means no data was lost in the migration.
+
+**First fully live run (real Mongo, Yahoo and Groq):**
+- `npm run seed`, then `GET /api/analysis`, returned live prices for all 5 holdings (none cached), concentration **high** (top 3 = 67%) and IT drift +16.81.
+- Groq (`qwen/qwen3.8-27b`) wrote the summary, and it passed the validator (`aiSummarySource: "llm"`). An example:
+
+  > Your portfolio is currently valued at ₹184,196, reflecting a 0.19% gain. The holdings are heavily concentrated in the IT sector, which accounts for 46.81% of the total […] the IT sector has drifted 16.81% above its 30% target, whereas Banking is 10.82% below its 25% target […]
+
+  Every number is copied from the computed analysis, it uses ₹, and it gives no advice. This is the first time the project's LLM path has *actually* worked. On AWS, Bedrock never did (audit #1).
+- `npm run digest` saved a digest document to Mongo with the same numbers.
+
+**Concepts:**
+- **Idempotent scripts.** Running the seed twice gives the same result. It upserts holdings, deletes ones not in the seed, and *replaces* the target set. Idempotency makes scripts safe to re-run in CI or after a crash.
+- **Separating logic from the entry point.** `seedData.ts` holds pure, testable logic that takes repositories as parameters. `seed.ts` is a thin CLI that loads `.env`, connects, calls it and prints. This is the same pattern as `createApp` vs `server.ts`.
+- **Price-cache seeding.** A seeded holding already has a `lastKnownPrice`, so even if Yahoo is down the first time you open the dashboard, it renders with "cached" prices instead of empty values.
+- **Reference data ages.** The first draft used buy prices from older price levels. HDFC Bank had since issued bonus shares, which halved the share price, so the demo showed a −22% loss. Buy prices are now set against Nov 2026 levels.
+
+**How to verify:**
+- `docker compose up -d`
+- `cd backend && npm run seed`
+- `npm run dev`, then `curl localhost:4000/api/analysis`
+- Tests: `npx vitest run` gives 142 passed.
+
+**Interview angle:**
+- *"How do you set up a dev environment for this project?"* `docker compose up -d` starts MongoDB, `npm run seed` loads a demo portfolio, and `npm run dev` runs the app. Three commands, no cloud account.
+- *"Did you migrate data from DynamoDB?"* Yes. Before tearing down AWS I exported the live data through the API into a JSON file, and `npm run seed -- --aws` loads it into MongoDB.
