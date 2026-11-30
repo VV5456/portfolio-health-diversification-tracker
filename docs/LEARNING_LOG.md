@@ -236,3 +236,35 @@ cd backend && npx vitest run tests/services   # 39 passed
 - *"Why are controllers factories (`createHoldingsController(deps)`) instead of plain modules?"* So dependencies are injected. Tests swap Yahoo and Groq for fakes without mocking module imports, and storage could move from Mongo to Postgres by changing only `server.ts`.
 - *"What's the difference between a unit test and these API tests?"* Unit tests check one function in isolation, such as `computeAnalysis` with a fake price fetcher. These are **integration tests**: an HTTP request goes through routing, body parsing, validation, the repository, a real MongoDB query and the error middleware. They catch wiring bugs that unit tests can't.
 - *"Why validate a ticker on save, but not block the save when Yahoo is down?"* A 404 from Yahoo is the user's mistake, so it's rejected. An outage is not their fault, so the holding is saved with a `warnings` entry and priced later.
+
+---
+
+## 8. fix(sectors): expand the sector map to 58 verified NSE symbols
+
+**What changed:**
+- **`backend/src/config/sector-mapping.json`:** went from 38 entries (3 of them broken) to **58 symbols across 19 sectors**. New sectors: Financial Services, Insurance, Healthcare, Chemicals, Retail, Consumer Services, Defence and Aviation.
+- **`backend/src/config/sectorLookup.ts`:**
+  - accepts `TCS.NS` / `TCS.BO`
+  - adds an `Other` category alias
+  - exports `MAPPED_SYMBOLS` / `KNOWN_SECTORS`
+- **`backend/tests/config/sectorLookup.test.ts`:** 19 new tests.
+
+**Why:** This fixes audit finding #8. The resume says "~50 mapped NSE/BSE stocks", but the map had 36 working symbols, and:
+- `HUNVR` was a typo for **`HINDUNILVR`**, so Hindustan Unilever showed up as "Other".
+- `LTIM` and `TATAMOTORS` no longer exist on Yahoo:
+  - Tata Motors demerged, and the passenger-vehicle business now trades as **`TMPV`**.
+  - Zomato renamed itself to **`ETERNAL`**.
+
+Before committing, I checked every one of the 58 symbols against `https://query1.finance.yahoo.com/v8/finance/chart/<SYMBOL>.NS`, and each returned a live price.
+
+**Concepts:**
+- **Static reference data as JSON.** The sector map is configuration, not code. It's imported once at startup, and TypeScript's `resolveJsonModule` gives it a type.
+- **Normalization at the boundary.** Symbols are compared after `trim().toUpperCase()`, with the `.NS`/`.BO` suffix stripped, so `" tcs "`, `TCS` and `TCS.NS` all mean the same stock. Category names get the same treatment (`"banking"` → `"Banking"`), so a target matches the sector computed for holdings. Otherwise drift would never line up.
+- **Reference data rots.** Tickers change through mergers, demergers and renames. A test (`only contains symbols that pass the API symbol validator`) plus the one-time live check stops a bad symbol slipping in. A production system would refresh this from an exchange master file.
+- **Learned along the way: rate limits.** Firing all 58 Yahoo requests at once made 6 of them fail with `fetch failed`, and they succeeded when retried one by one. Free APIs throttle bursts. That leads into the next commit.
+
+**How to verify:** `cd backend && npx vitest run tests/config` gives 19 passed. Full suite: 125 passed.
+
+**Interview angle:**
+- *"How do you classify stocks into sectors?"* With a curated symbol-to-sector map of 58 large-cap NSE stocks, verified against the price provider. Anything unmapped goes to "Other", so analysis never fails because of an unknown sector.
+- *"What happens when a company renames its ticker?"* The old symbol 404s on Yahoo. New holdings get rejected with `UNKNOWN_SYMBOL`. Existing ones keep working from their cached price and are flagged. Fixing it means a one-line map update.
