@@ -681,3 +681,47 @@ The backend already returned this information (commit 6). This commit makes it v
 
 **Interview angle:**
 - *"How did you add what-if analysis without duplicating your analytics?"* The engine depends on repository interfaces. For a hypothetical portfolio I pass in-memory implementations, so the dashboard, the weekly digest and the chatbot's what-ifs all run the same function.
+
+---
+
+## 22. feat(chat): advice guardrail for conversational replies
+
+**What changed:**
+- **`backend/src/services/chat/chatGuardrail.ts`:** `validateChatReply(text)` returns `{ ok, reason }`, plus the `ADVICE_REFUSAL` message.
+- **`backend/tests/services/chatGuardrail.test.ts`:** 27 tests covering 11 factual replies that must pass, 14 advisory replies that must be blocked, the empty case, and the refusal itself.
+
+**Why:** The chatbot must stay on the "information, not advice" side, the same rule as the dashboard. But the dashboard's validator can't be reused:
+
+| Reply | Dashboard validator | Chat guardrail |
+|---|---|---|
+| "You **hold** 5 stocks worth ₹1,84,930." | ❌ blocked ("hold") | ✅ allowed: a fact |
+| "**Buying** 20 SUNPHARMA would bring Pharma to 15.5%." | ❌ blocked ("buy") | ✅ allowed: a what-if fact |
+| "I can't **recommend** specific stocks…" | ❌ blocked | ✅ allowed: a refusal |
+| "You should buy HDFCBANK." | ✅ blocked | ✅ blocked |
+
+The dashboard validator also requires 2–4 sentences, which doesn't fit a conversation.
+
+**What it blocks (patterns, not words):**
+- **Directives to the user:** "you should / must / need to / may want to … buy, sell, hold, add, exit, rebalance, trim…"
+- **First-person recommendations:** "I recommend", "I'd suggest", "my advice is…". "I can't recommend" is allowed.
+- **Nudges and imperatives:** "consider buying", "try selling", a sentence starting "Buy …" or "Sell …".
+- **Timing calls:** "good time to buy", "sell now".
+- **Ratings and targets:** "price target", "strong buy".
+- **Certain predictions:** "will definitely rise", "guaranteed returns".
+
+When a reply is blocked, the user sees `ADVICE_REFUSAL`. It says what the bot *can* do (explain numbers, run what-ifs), so a refusal still leads somewhere useful.
+
+**Concepts:**
+- **Word lists vs. patterns.** A keyword filter has many false positives: it blocks honest facts that happen to contain "buy" or "hold". Patterns aimed at *advisory intent* (who is told to do what) are more precise. The tests pin both directions, so neither "too strict" nor "too loose" can creep back in.
+- **Regex features used:**
+  - `\b` word boundaries
+  - case-insensitive `i`
+  - optional groups like `(?:'d|\s+would)?`
+  - a **negative lookahead** `(?!\s*(?:\/|or)\s)`, so "a buy/sell decision is yours" isn't read as an imperative
+- **Defense in depth.** This is layer 3. Layer 1 is the system prompt rules, and layer 2 is grounding the model in tool data. No single layer is trusted alone.
+- **Test the guard against its own output.** One test asserts that the refusal message passes the guardrail. Otherwise a blocked reply could loop into another blocked reply.
+
+**How to verify:** `cd backend && npx vitest run tests/services/chatGuardrail.test.ts` gives 27 passed.
+
+**Interview angle:**
+- *"Can't a regex guardrail be bypassed?"* Yes, and that's why it isn't the only layer. The prompt forbids advice, the model works from computed data, and this check catches the common phrasings deterministically. A production system might add an LLM-based classifier as a fourth layer, at the cost of latency.
