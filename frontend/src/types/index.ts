@@ -73,3 +73,41 @@ export interface ApiErrorResponse {
     details?: Array<{ field?: string; issue?: string }>;
   };
 }
+
+/* ---------- Ask PortfolioIQ (chat) ---------- */
+
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface ScenarioPosition {
+  symbol: string;
+  sector: string;
+  price: number;
+  shares: number;
+  cost: number;
+  requestedAmountInr?: number;
+  leftoverInr?: number;
+}
+
+/** A hypothetical portfolio computed by the backend's analysis engine (nothing saved). */
+export interface ScenarioResult {
+  mode: 'new' | 'add_to_current';
+  positions: ScenarioPosition[];
+  newInvestment: number;
+  leftoverCash: number;
+  unknownSymbols: string[];
+  unavailableSymbols: string[];
+  targetsSource: 'scenario' | 'saved' | 'none';
+  notes: string[];
+  analysis: Omit<PortfolioAnalysis, 'aiSummary' | 'aiSummarySource'>;
+}
+
+export interface ChatResponse {
+  reply: string;
+  /** 'llm' = AI answer that passed the advice check; 'guardrail' = advice replaced; 'fallback' = AI unavailable. */
+  source: 'llm' | 'guardrail' | 'fallback';
+  scenario?: ScenarioResult;
+  toolsUsed: string[];
+}

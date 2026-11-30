@@ -1,31 +1,13 @@
 import React from 'react';
 import { PieChart } from 'lucide-react';
 import { CalculatedHolding } from '../types';
+import { getSectorColor } from '../utils/sectorColors';
 
 interface SectorBreakdownCardProps {
   sectorBreakdown?: Record<string, number>;
   effectiveHoldings?: CalculatedHolding[];
   isLoading: boolean;
 }
-
-const SECTOR_COLORS: Record<string, string> = {
-  IT: 'bg-emerald-500',
-  Banking: 'bg-blue-500',
-  Energy: 'bg-amber-500',
-  Pharma: 'bg-rose-500',
-  Auto: 'bg-purple-500',
-  FMCG: 'bg-teal-500',
-  Metals: 'bg-cyan-500',
-  Consumer: 'bg-indigo-500',
-  Financials: 'bg-sky-500',
-  Unassigned: 'bg-slate-500',
-};
-
-const getSectorColor = (sector: string, index: number): string => {
-  if (SECTOR_COLORS[sector]) return SECTOR_COLORS[sector];
-  const defaultColors = ['bg-emerald-500', 'bg-blue-500', 'bg-amber-500', 'bg-purple-500', 'bg-rose-500', 'bg-teal-500'];
-  return defaultColors[index % defaultColors.length];
-};
 
 export const SectorBreakdownCard: React.FC<SectorBreakdownCardProps> = ({
   sectorBreakdown,

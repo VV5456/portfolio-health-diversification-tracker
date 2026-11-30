@@ -6,6 +6,7 @@ import { Dashboard } from './components/Dashboard';
 import { HoldingsForm, SaveHoldingResult } from './components/HoldingsForm';
 import { TargetAllocationForm } from './components/TargetAllocationForm';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
+import { ChatWidget } from './components/chat/ChatWidget';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 
 export const App: React.FC = () => {
@@ -304,8 +305,11 @@ export const App: React.FC = () => {
         isDeleting={isDeletingHolding}
       />
 
+      {/* Ask PortfolioIQ: floating chat assistant (read-only) */}
+      <ChatWidget />
+
       {/* Footer */}
-      <footer className="border-t border-slate-900 bg-slate-950 py-4 text-center text-xs text-slate-500">
+      <footer className="border-t border-slate-900 bg-slate-950 pt-4 pb-20 sm:pb-4 sm:pr-48 text-center text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>PortfolioIQ · Prices from Yahoo Finance (NSE) · For information only, not investment advice</span>
           <span className="font-mono text-[11px] text-slate-400">MongoDB · Express · React · Node</span>

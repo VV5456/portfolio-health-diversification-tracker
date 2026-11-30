@@ -1,4 +1,12 @@
-import { Holding, TargetAllocation, PortfolioAnalysis, ApiErrorResponse, SaveHoldingResponse } from '../types';
+import {
+  Holding,
+  TargetAllocation,
+  PortfolioAnalysis,
+  ApiErrorResponse,
+  SaveHoldingResponse,
+  ChatMessage,
+  ChatResponse,
+} from '../types';
 
 /**
  * Relative by default: in dev, Vite proxies /api to Express (:4000); in production,
@@ -7,7 +15,7 @@ import { Holding, TargetAllocation, PortfolioAnalysis, ApiErrorResponse, SaveHol
  */
 export const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL || '/api';
 
-class ApiClientError extends Error {
+export class ApiClientError extends Error {
   code: string;
   details?: Array<{ field?: string; issue?: string }>;
 
@@ -128,5 +136,16 @@ export const api = {
    */
   getAnalysis: async (): Promise<PortfolioAnalysis> => {
     return await request<PortfolioAnalysis>('/analysis', { method: 'GET' });
+  },
+
+  /**
+   * Ask PortfolioIQ: send the conversation (the server keeps no history) and get the
+   * assistant's reply, plus a what-if scenario when one was computed.
+   */
+  chat: async (messages: ChatMessage[]): Promise<ChatResponse> => {
+    return await request<ChatResponse>('/chat', {
+      method: 'POST',
+      body: JSON.stringify({ messages }),
+    });
   },
 };

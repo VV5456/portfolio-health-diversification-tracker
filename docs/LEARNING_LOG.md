@@ -815,3 +815,51 @@ Every live what-if called the scenario tool **twice**, and one attempt failed wi
 
 **Interview angle:**
 - *"What went wrong when you integrated tool calling?"* The model sometimes produced tool arguments with mangled names. I diagnosed it by logging the raw tool calls, switched to a model that produced clean arguments, and made the parser tolerant, so a quirk costs nothing. Then I verified each fix live.
+
+---
+
+## 25. feat(frontend): "Ask PortfolioIQ" chat widget with what-if scenario card
+
+**What changed:**
+- **`frontend/src/components/chat/ChatWidget.tsx`:** a floating **Ask PortfolioIQ** button, bottom-right, that opens a chat panel over the dashboard. It has:
+  - 4 starter questions
+  - an Enter-to-send composer (Shift+Enter for a new line)
+  - a "Thinking…" indicator
+  - Clear and Close buttons, and Esc to close
+  - auto-scroll
+  - an "Advice was filtered out" note when the guardrail replaced a reply
+  - a "not investment advice" footer
+- **`frontend/src/components/chat/ScenarioCard.tsx`:** the **"total image"** of a what-if, shown under the answer. It includes:
+  - value, new money and leftover cash
+  - a sector bar and legend
+  - the concentration flag
+  - shares and cost per stock
+  - the largest drifts against targets
+  - notes such as unknown symbols
+- **`frontend/src/components/chat/ChatText.tsx`:** renders paragraphs, bullet and numbered lists and **bold** text using React elements only.
+- **`frontend/src/api/client.ts`:** `api.chat(messages)`. `ApiClientError` is now exported so the widget can show the 429 message.
+- **`frontend/src/types/index.ts`:** `ChatMessage`, `ChatResponse`, `ScenarioResult`.
+- **`frontend/src/utils/sectorColors.ts`:** one shared sector colour map. The dashboard's map used names that don't exist (`Pharma`, `Auto` instead of `Pharmaceuticals`, `Automobile`), and IT/FMCG were near-identical greens.
+
+**Verified in Chrome** (real Express, Mongo, Yahoo and Groq `gpt-oss-120b`):
+1. The starter *"₹1 lakh split 40% TCS, 30% HDFCBANK, 30% ITC"* produced a scenario card: ₹98,480.90 invested, 15 / 34 / 96 shares, ₹1,519.10 left over, top-3 100% flagged HIGH, and drift against the saved targets.
+2. The follow-up *"Same budget, but make it 60% TCS and 40% ITC instead"* was understood from context: 23 TCS + 128 ITC, ₹320 left over.
+3. *"Which one should I buy, TCS or ITC?"* was declined, with both stocks' facts listed.
+4. No console errors.
+
+**Concepts:**
+- **Client-held conversation state.** History lives in React state and is sent with each request (at most 20; the server keeps the last 10). Refreshing clears it, which is what you chose for privacy and simplicity. Local error notes are flagged `isError` and **never sent** to the model, so the transcript the model sees stays clean.
+- **Never `dangerouslySetInnerHTML` model output.** LLM text is untrusted. `ChatText` parses the little markdown we need and builds React elements, and React escapes everything, so a reply containing `<script>` is displayed as text.
+- **Separate "what the model says" from "what the numbers are".** The scenario card renders the engine's JSON directly, not the model's prose. Even if the model phrased a number oddly, the card is exact.
+- **Accessibility basics:**
+  - `role="dialog"` and `aria-label`s
+  - `aria-live="polite"`, so screen readers announce new replies
+  - `aria-expanded` on the launcher
+  - Esc to close
+  - focus returns to the input after each send
+- **Avoid overlap.** The fixed button would cover the footer text, so the footer gets extra right/bottom padding.
+
+**How to verify:** run `npm run dev`, open localhost:3000, click **Ask PortfolioIQ**, then try a starter question.
+
+**Interview angle:**
+- *"How does the chatbot show a hypothetical portfolio?"* The model calls a server-side tool, the backend runs the same analysis engine on in-memory data, and the API returns both the model's explanation and the raw scenario JSON. The UI renders the JSON as a card, so the numbers come straight from the engine and never pass through the model.
