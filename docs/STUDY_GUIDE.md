@@ -79,7 +79,7 @@ If anything throws unexpectedly, Express 5 forwards the error to `middleware/err
 - Built **PortfolioIQ**, a MERN + TypeScript risk-analytics app (Express 5, MongoDB/Mongoose, React). It computes concentration (top-1/top-3 weights rated low/moderate/high), sector breakdown across **58 mapped NSE stocks**, and target drift, exposed through REST APIs.
 - Integrated an LLM (**Groq**, OpenAI-compatible API) that turns computed risk metrics into 2–4 sentence summaries for non-expert investors. A **guardrail** validates every response against advisory terms and length and falls back to a rule-based summary, so users never see unsafe output.
 - Designed for **graceful degradation**: cached last-known prices during market-data outages, per-holding isolation so one bad ticker can't fail the dashboard, and bounded-concurrency price fetching. A **node-cron weekly digest** reuses the same analysis engine.
-- Migrated the app from AWS serverless (Lambda, DynamoDB, Bedrock) to MERN after an end-to-end audit found 13 issues, including a silently failing Bedrock integration. Removed idle cloud costs and grew the test suite to **142 tests** (supertest API tests on in-memory MongoDB).
+- Migrated the app from AWS serverless (Lambda, DynamoDB, Bedrock) to MERN after an end-to-end audit found 13 issues, including a silently failing Bedrock integration. Grew the test suite to **142 tests** (supertest API tests on in-memory MongoDB).
 
 ---
 
@@ -127,7 +127,7 @@ If anything throws unexpectedly, Express 5 forwards the error to `middleware/err
 
 - *How do you run it?* `npm run db:up && npm run seed && npm run dev`.
 - *How do you deploy it?* `npm run build`, then `npm start` on a Node host with `MONGODB_URI` (Atlas) and `GROQ_API_KEY` set as environment variables. See `DEPLOY.md`.
-- *How did you shut down AWS safely?* Exported the data first, deleted the CloudFormation stack (which removes everything it created), then removed the leftovers the stack doesn't own (log groups, the SAM artifact bucket) and confirmed in Cost Explorer.
+- *How did you shut down AWS safely?* Exported the data first, deleted the CloudFormation stack (which removes everything it created), then removed the leftovers the stack doesn't own (log groups, the SAM artifact bucket), and confirmed from outside that the API hostname no longer resolves. The bill showed the app itself had stayed in the free tier: the ~$2/month came from customer-managed KMS keys outside the project ($1/key/month even when unused). Lesson: read the bill by service before assuming what costs money.
 
 ---
 

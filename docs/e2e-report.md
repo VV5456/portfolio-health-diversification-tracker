@@ -45,7 +45,26 @@ Severity: 🔴 high (a feature is broken or the data is wrong), 🟠 medium (wro
 
 ## CloudWatch / AWS account
 
-_To be completed after `aws login`: the Bedrock error from the Lambda logs, and the Cost Explorer breakdown._
+### Teardown (2026-11-30)
+
+The CLI's SSO login to the `portfolio-tracker` profile (account `…2954`, ap-south-1) had expired and could not be renewed, so the owner did the teardown in the AWS console:
+
+| Step | Status |
+|---|---|
+| Deleted CloudFormation stack `portfolio-tracker-stack`: 7 Lambdas, HTTP API, both DynamoDB tables, IAM roles, EventBridge rule | ✅ Done by the owner in the console |
+| Deleted the leftover `/aws/lambda/portfolio-tracker-stack-*` log groups (a stack delete doesn't remove them) | ✅ Done |
+| Emptied and deleted the SAM artifact bucket `aws-sam-cli-managed-default-samclisourcebucket-…` and its stack `aws-sam-cli-managed-default` | ✅ Done |
+| Independent check that the API is gone | ✅ `5gv00gm0g4.execute-api.ap-south-1.amazonaws.com` returns **NXDOMAIN** from public DNS (8.8.8.8). It answered normally that morning when the data was exported. |
+
+### Billing findings
+
+The bill was about **$2.35 in Oct 2026** and **$2.28 month-to-date in Nov** (forecast $2.34). Almost all of it is **AWS Key Management Service**, plus tax. The PortfolioIQ resources (Lambda, API Gateway and DynamoDB at demo traffic) stayed inside the free tier and barely show up.
+
+**The KMS cost does not come from this project.** The SAM template defined only `AWS::Serverless::Function` ×7, `AWS::Serverless::HttpApi` and `AWS::DynamoDB::Table` ×2, and the DynamoDB tables used the default AWS-owned encryption, which is free. A customer-managed KMS key costs $1/month whether or not anything uses it, so the charge matches about 2 standalone keys, probably from another experiment (an AWS Glue line item also appears). As agreed, they have been **reported to the owner and not deleted**. Deleting a KMS key can't be undone, and any data encrypted with it becomes unreadable. The owner will review the alias, description, creation date and tags of each key before scheduling deletion (7–30 day waiting period).
+
+### Bedrock root cause
+
+This was not confirmed. The Lambda log groups were deleted during teardown before the error could be read. The most likely cause is that **model access for `anthropic.claude-3-haiku-20240307-v1:0` was never granted** in Bedrock for ap-south-1. That produces an `AccessDeniedException` on `Converse`, which `LLMService` caught silently, so every response used the fallback. The lesson carried into the MERN version: the summary source (`aiSummarySource`) is returned and shown in the UI, and provider errors are logged with a reason, so a silent fallback can't go unnoticed again.
 
 ## Data backup
 
