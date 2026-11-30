@@ -725,3 +725,49 @@ When a reply is blocked, the user sees `ADVICE_REFUSAL`. It says what the bot *c
 
 **Interview angle:**
 - *"Can't a regex guardrail be bypassed?"* Yes, and that's why it isn't the only layer. The prompt forbids advice, the model works from computed data, and this check catches the common phrasings deterministically. A production system might add an LLM-based classifier as a fourth layer, at the cost of latency.
+
+---
+
+## 23. feat(chat): chat service with grounded context, tool loop and rate-limit handling
+
+**What changed:**
+- **`backend/src/services/chat/chatPrompt.ts`:**
+  - The system prompt holds the rules, facts and style.
+  - `buildPortfolioContext()` produces a compact JSON of the **current** portfolio, computed by `computeAnalysis()`.
+- **`backend/src/services/chat/chatTools.ts`:**
+  - Two read-only tools for the model: `analyze_portfolio_scenario` (the what-if engine from entry 21) and `lookup_stock`.
+  - `executeChatTool()` parses and validates the model's arguments. Errors go back to the model as `{error}`, so they never crash the request.
+- **`backend/src/services/chat/chatService.ts`:** `ChatService.reply(history)` runs one turn in four steps:
+  1. Compute the current portfolio with the real engine and no LLM.
+  2. Build the messages: the system prompt plus the **last 10** history messages, with assistant replies over 1,200 chars truncated.
+  3. Loop **model ⇄ tools** for up to 3 rounds. The final round has no tools, which forces a text answer.
+  4. Run the **guardrail** from entry 22. A blocked reply becomes the refusal, and a provider failure becomes a friendly fallback.
+- **`backend/src/services/llm/groqAdapter.ts`:**
+  - `maxCompletionTokens` is now configurable (the chat uses 500).
+  - HTTP 429 becomes `RATE_LIMITED`, carrying Groq's `retry-after` seconds.
+- **Tests:** 12 for the chat service, using a scripted fake model, plus 2 more adapter tests.
+
+**What I found in the first live run, and fixed:**
+Two questions in a row failed with **HTTP 429**. Groq's free tier allows about **8,000 tokens per minute** for every model (read from the `x-ratelimit-*` response headers), so switching models wouldn't help. Each call re-sends the whole system prompt and context, and Groq also reserves `max_completion_tokens` against the budget. The fixes:
+- The prompt went from about 1,550 to about **1,200 tokens**: shorter rules, compact context keys, shorter tool descriptions.
+- The chat's output budget went from 1,024 to **500 tokens**. Answers are 2–6 sentences.
+- Only the **last 10 messages** are sent.
+- **Automatic retry:** if Groq says "retry in ≤12 s", the service waits and retries once. Otherwise the user gets *"I'm getting a lot of questions right now… try again in about N seconds."*
+
+After the fixes, three live questions in a row all succeeded with `source: llm`:
+- *"Why is my risk high?"* The answer cited the real top-3 = 78.15% and IT drift = +24.64.
+- *"₹1,00,000: 40% TCS, 30% HDFCBANK, 30% ITC?"* The bot called the scenario tool and answered: 15 TCS, 34 HDFCBANK, 96 ITC, ₹1,519.10 left over, with the sector mix, concentration and drift.
+- *"Should I sell TCS?"* It declined, gave TCS's facts, and offered a what-if.
+
+**Concepts:**
+- **Grounding.** The model is given the computed numbers (context) and the means to compute new ones (tools), and is told to use *only* those. That's how you stop an LLM inventing figures.
+- **The agent loop.** Call the model. If it asks for tools, run them, append the results, and call it again. Stop when it answers in text, or when you hit a round cap. Withholding tools on the last round guarantees termination.
+- **Stateless chat.** The server stores nothing. The browser sends the conversation each time, and the server trims it. That makes it simple, private, and easy to scale horizontally.
+- **Token budgets as a design constraint.** On a free tier, the prompt size *is* the throughput. Measure it (`systemChars`, `toolsChars`), cut what the model doesn't need, and handle 429s with `retry-after` instead of failing.
+- **Testing LLM code deterministically.** `ScriptedProvider` returns pre-written completions and records what it was sent. Tests assert on the *messages* (the tool results fed back, the trimmed history) without calling a real model.
+
+**How to verify:** `cd backend && npx vitest run tests/services` gives 105 passed.
+
+**Interview angle:**
+- *"How do you stop a chatbot hallucinating numbers?"* It never computes anything. Current figures come from the analytics engine as context, and hypotheticals come from a tool that runs the same engine. The prompt forbids other numbers, and the tests verify what's fed to the model.
+- *"How did you deal with LLM rate limits?"* I measured the prompt, cut it by 25%, lowered the output reservation, capped history, and added a single `retry-after`-aware retry with a friendly message when the wait is too long.

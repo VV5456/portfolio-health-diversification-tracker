@@ -6,13 +6,24 @@ export interface GroqAdapterOptions {
   apiKey?: string;
   model?: string;
   timeoutMs?: number;
+  /**
+   * Output token budget per call (default 1024). Groq counts this reservation against the
+   * per-minute token limit, so the chatbot uses a smaller value.
+   */
+  maxCompletionTokens?: number;
   /** Injected in tests; defaults to the global fetch (Node 20+). */
   fetchImpl?: typeof fetch;
 }
 
 /** Error raised for any Groq failure. Never contains the API key. */
 export class LLMProviderError extends Error {
-  constructor(message: string, public readonly code: string, public readonly status?: number) {
+  constructor(
+    message: string,
+    public readonly code: string,
+    public readonly status?: number,
+    /** Seconds Groq asked us to wait (HTTP 429 `retry-after`), when provided. */
+    public readonly retryAfterSec?: number
+  ) {
     super(message);
     this.name = 'LLMProviderError';
   }
@@ -33,12 +44,14 @@ export class GroqAdapter implements LLMProvider, ChatProvider {
   private readonly apiKey: string;
   private readonly model: string;
   private readonly timeoutMs: number;
+  private readonly maxCompletionTokens: number;
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: GroqAdapterOptions = {}) {
     this.apiKey = options.apiKey ?? '';
     this.model = options.model || 'qwen/qwen3.8-27b';
     this.timeoutMs = options.timeoutMs ?? 15000;
+    this.maxCompletionTokens = options.maxCompletionTokens ?? 1024;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -48,7 +61,7 @@ export class GroqAdapter implements LLMProvider, ChatProvider {
       model: this.model,
       temperature: 0.2,
       // Reasoning models spend tokens "thinking" before answering; leave headroom.
-      max_completion_tokens: 1024
+      max_completion_tokens: this.maxCompletionTokens
     };
     if (this.model.startsWith('openai/gpt-oss')) body.reasoning_effort = 'low';
     if (this.model.startsWith('qwen/')) body.reasoning_format = 'hidden';
@@ -173,7 +186,13 @@ export class GroqAdapter implements LLMProvider, ChatProvider {
 
     if (!response.ok) {
       const detail = typeof data?.error?.message === 'string' ? data.error.message : 'unknown error';
-      throw new LLMProviderError(`Groq HTTP ${response.status}: ${detail}`, 'HTTP_ERROR', response.status);
+      const retryAfter = Number.parseFloat(response.headers.get('retry-after') ?? '');
+      throw new LLMProviderError(
+        `Groq HTTP ${response.status}: ${detail}`,
+        response.status === 429 ? 'RATE_LIMITED' : 'HTTP_ERROR',
+        response.status,
+        Number.isFinite(retryAfter) ? retryAfter : undefined
+      );
     }
 
     return data?.choices?.[0]?.message;

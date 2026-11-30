@@ -172,7 +172,25 @@ describe('GroqAdapter.chat (multi-turn + tool calling)', () => {
     const adapter = new GroqAdapter({ apiKey: 'gsk_secret', fetchImpl: fakeFetch({ error: { message: 'Rate limit' } }, 429) });
     const err = await adapter.chat([{ role: 'user', content: 'x' }]).catch((e) => e);
     expect(err).toBeInstanceOf(LLMProviderError);
-    expect(err).toMatchObject({ code: 'HTTP_ERROR', status: 429 });
+    expect(err).toMatchObject({ code: 'RATE_LIMITED', status: 429 });
     expect(err.message).not.toContain('gsk_secret');
+  });
+});
+
+describe('GroqAdapter rate limits and token budget', () => {
+  it('maps HTTP 429 to RATE_LIMITED with the retry-after seconds', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ error: { message: 'Rate limit reached' } }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json', 'retry-after': '8' }
+      })
+    ) as unknown as typeof fetch;
+    const err = await new GroqAdapter({ apiKey: 'k', fetchImpl }).chat([{ role: 'user', content: 'x' }]).catch((e) => e);
+    expect(err).toMatchObject({ code: 'RATE_LIMITED', status: 429, retryAfterSec: 8 });
+  });
+
+  it('uses a configurable max_completion_tokens (default 1024)', () => {
+    expect(new GroqAdapter({ apiKey: 'k' }).buildRequestBody('s', 'u').max_completion_tokens).toBe(1024);
+    expect(new GroqAdapter({ apiKey: 'k', maxCompletionTokens: 500 }).buildChatRequestBody([]).max_completion_tokens).toBe(500);
   });
 });
