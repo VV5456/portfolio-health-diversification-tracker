@@ -458,3 +458,36 @@ Before committing, I checked every one of the 58 symbols against `https://query1
 
 **Interview angle:**
 - *"What does the 'Guardrailed AI' badge mean?"* Every AI summary passes through a validator that rejects advisory words (buy, sell, invest, recommend…) and enforces 2–4 sentences. If the model fails the check or is unavailable, users see a rule-based summary built from the same numbers.
+
+---
+
+## 15. fix(frontend): target form blocks >100%, wider sector input, duplicate check
+
+**What changed** (in `frontend/src/components/TargetAllocationForm.tsx` and the new `frontend/src/constants/sectors.ts`):
+- **Over 100% is blocked** (audit #4):
+  - the total turns red with an "Over 100%" badge
+  - an explanatory `role="alert"` message appears
+  - **Save is disabled**
+  - `handleSubmit` re-checks
+  - The backend enforces the same rule (`TARGETS_EXCEED_100`), so the UI check is for convenience and the server check is for correctness.
+- **Wider sector input** (audit #11): each row is now two lines. The first holds sector, % and delete. The second holds actual % and drift. The sector field was squeezed to about 100 px in the 1/3-width side column, and now gets most of the row.
+- **Sector suggestions:** a `<datalist>` offers the 19 known sectors plus Cash/Other, so targets match holding sectors exactly, which drift depends on. Free text is still allowed.
+- **Duplicate sectors** ("IT" and "it") are highlighted and block saving.
+- **Totals are rounded to 2 decimals.** 33.33 + 33.33 + 33.34 now shows "100%" in green instead of "100%" in amber (it was 99.99999999999999).
+- Shows "X% unallocated" when the total is under 100.
+- **Immutable state update.** `handleRowChange` used to mutate the row object in place (`updated[index][field] = value`).
+- **Accessibility:** `aria-label`s on the unlabeled inputs and buttons.
+
+**Why:** On AWS you could save IT 70% + Banking 40% = 110%, and the drift numbers then made no sense. The narrow input made sector names unreadable.
+
+**Concepts:**
+- **Validate on both sides.** Client-side validation gives instant feedback. Server-side validation is the real guarantee, because anyone can `curl` the API directly. Never rely only on the UI.
+- **Floating-point sums.** `0.1 + 0.2 !== 0.3` in IEEE-754 floats. When comparing money or percentages, round first (`Math.round((n + Number.EPSILON) * 100) / 100`) or work in integer units such as paise or basis points.
+- **Why immutable updates matter in React.** React decides whether to re-render by comparing references. Mutating `rows[i].category` changes the object React already holds, which can cause stale renders and bugs in memoized children. `prev.map((r, i) => i === index ? { ...r, [field]: value } : r)` creates new objects for the changed row only.
+- **`<datalist>`.** This is native HTML autocomplete with no library: `<input list="id">` plus `<datalist id="id"><option value="..."/></datalist>`. It suggests values but doesn't restrict them.
+- **Derived state.** `totalPercent`, `isOverAllocated` and `duplicateCategories` are *computed during render* from `rows`, not stored in `useState`. Storing them separately would risk them getting out of sync.
+
+**How to verify:** `cd frontend && npm run build`. In the UI, enter IT 70 and Banking 40: the total turns red and Save is disabled.
+
+**Interview angle:**
+- *"If the frontend blocks >100%, why does the backend check too?"* The API is the trust boundary. Postman, curl or a future mobile app bypass the React form.

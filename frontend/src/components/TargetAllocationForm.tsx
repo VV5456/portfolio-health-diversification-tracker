@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { Target, Plus, Trash2, Save, Loader2, AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react';
 import { TargetAllocation, TargetDriftItem } from '../types';
+import { KNOWN_SECTORS } from '../constants/sectors';
+
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 interface TargetAllocationFormProps {
   targets: TargetAllocation[];
@@ -36,9 +39,8 @@ export const TargetAllocationForm: React.FC<TargetAllocationFormProps> = ({
   }, [targets]);
 
   const handleRowChange = (index: number, field: 'category' | 'targetPercent', value: string) => {
-    const updated = [...rows];
-    updated[index][field] = value;
-    setRows(updated);
+    // Immutable update: copy the row instead of mutating the object React already holds.
+    setRows((prev) => prev.map((r, i) => (i === index ? { ...r, [field]: value } : r)));
   };
 
   const handleAddRow = () => {
@@ -49,7 +51,12 @@ export const TargetAllocationForm: React.FC<TargetAllocationFormProps> = ({
     setRows(rows.filter((_, i) => i !== index));
   };
 
-  const totalPercent = rows.reduce((sum, r) => sum + (parseFloat(r.targetPercent) || 0), 0);
+  // Rounded so 33.33 + 33.33 + 33.34 is exactly 100, not 99.99999999999999.
+  const totalPercent = round2(rows.reduce((sum, r) => sum + (parseFloat(r.targetPercent) || 0), 0));
+  const isOverAllocated = totalPercent > 100;
+
+  const normalizedCategories = rows.map((r) => r.category.trim().toLowerCase()).filter(Boolean);
+  const duplicateCategories = new Set(normalizedCategories.filter((c, i) => normalizedCategories.indexOf(c) !== i));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,6 +83,15 @@ export const TargetAllocationForm: React.FC<TargetAllocationFormProps> = ({
         return;
       }
       payload.push({ category: cleanCat, targetPercent: val });
+    }
+
+    if (duplicateCategories.size > 0) {
+      setErrorMsg('Each sector can only appear once.');
+      return;
+    }
+    if (isOverAllocated) {
+      setErrorMsg(`Targets add up to ${totalPercent}%. Reduce them to 100% or less.`);
+      return;
     }
 
     try {
@@ -149,77 +165,78 @@ export const TargetAllocationForm: React.FC<TargetAllocationFormProps> = ({
             const actualPct = driftData ? driftData.actualPercent : 0;
             const driftPct = driftData ? driftData.driftPercent : 0;
 
+            const isDuplicate = duplicateCategories.has(row.category.trim().toLowerCase());
+
+            // Two-line layout: the form lives in a narrow side column, so the sector name
+            // gets the full first line instead of sharing it with the drift stats (audit #11).
             return (
-              <div key={index} className="bg-slate-950/70 p-3 rounded-lg border border-slate-800/60 space-y-2 sm:space-y-0 sm:flex sm:items-center sm:gap-2.5">
-                {/* Category Name Input */}
-                <div className="flex-1 flex items-center gap-2">
+              <div key={index} className="bg-slate-950/70 p-3 rounded-lg border border-slate-800/60 space-y-2">
+                <div className="flex items-center gap-2">
                   <input
                     type="text"
-                    placeholder="Sector e.g. IT, Banking"
+                    list="known-sectors"
+                    placeholder="Sector, e.g. IT or Banking"
+                    aria-label={`Sector ${index + 1}`}
                     value={row.category}
                     onChange={(e) => handleRowChange(index, 'category', e.target.value)}
                     disabled={isSubmitting}
-                    className="w-full px-3 py-2 bg-slate-900 border border-slate-800/80 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 font-semibold min-h-[38px]"
+                    className={`min-w-0 flex-1 px-3 py-2 bg-slate-900 border rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none font-semibold min-h-[38px] ${
+                      isDuplicate ? 'border-rose-600 focus:border-rose-500' : 'border-slate-800/80 focus:border-blue-500'
+                    }`}
                     required
                   />
-                  {/* Remove Button for Mobile (top right) */}
+                  <div className="relative w-24 shrink-0">
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      max="100"
+                      aria-label={`Target percent for sector ${index + 1}`}
+                      value={row.targetPercent}
+                      onChange={(e) => handleRowChange(index, 'targetPercent', e.target.value)}
+                      disabled={isSubmitting}
+                      className="w-full px-3 py-2 pr-7 bg-slate-900 border border-slate-800/80 rounded-lg text-xs font-mono text-white text-right focus:outline-none focus:border-blue-500 min-h-[38px]"
+                      required
+                    />
+                    <span className="absolute right-2.5 top-2.5 text-xs text-slate-500 font-mono">%</span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => handleRemoveRow(index)}
                     disabled={isSubmitting || rows.length <= 1}
-                    className="sm:hidden p-2 text-slate-400 hover:text-rose-400 disabled:opacity-30 bg-slate-900 border border-slate-800 rounded-lg min-h-[38px] min-w-[38px] flex items-center justify-center shrink-0"
+                    className="p-2 text-slate-400 hover:text-rose-400 disabled:opacity-30 rounded-lg hover:bg-slate-900 transition-colors min-h-[38px] min-w-[38px] flex items-center justify-center shrink-0"
                     title="Remove target"
+                    aria-label={`Remove sector ${index + 1}`}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                {/* Target % Input & Actual/Drift Stats */}
-                <div className="flex items-center justify-between sm:justify-end gap-2.5 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-800/40">
-                  <div className="w-28 shrink-0">
-                    <div className="relative">
-                      <input
-                        type="number"
-                        step="1"
-                        min="0"
-                        max="100"
-                        value={row.targetPercent}
-                        onChange={(e) => handleRowChange(index, 'targetPercent', e.target.value)}
-                        disabled={isSubmitting}
-                        className="w-full px-3 py-2 pr-7 bg-slate-900 border border-slate-800/80 rounded-lg text-xs font-mono text-white text-right focus:outline-none focus:border-blue-500 min-h-[38px]"
-                        required
-                      />
-                      <span className="absolute right-2.5 top-2.5 text-xs text-slate-500 font-mono">%</span>
-                    </div>
-                  </div>
-
-                  {driftData ? (
-                    <div className="text-right text-[11px] font-mono shrink-0 px-2 py-1 bg-slate-900/60 border border-slate-800/40 rounded-md min-w-[100px]">
-                      <div className="text-slate-400">Actual: {actualPct.toFixed(1)}%</div>
-                      <div className={`font-semibold ${driftPct > 0 ? 'text-amber-400' : driftPct < 0 ? 'text-blue-400' : 'text-emerald-400'}`}>
-                        Drift: {driftPct > 0 ? `+${driftPct.toFixed(1)}%` : `${driftPct.toFixed(1)}%`}
-                      </div>
-                    </div>
+                <div className="flex items-center justify-between text-[11px] font-mono px-1">
+                  {isDuplicate ? (
+                    <span className="text-rose-400 font-sans">Duplicate sector</span>
+                  ) : driftData ? (
+                    <>
+                      <span className="text-slate-400">Actual {actualPct.toFixed(1)}%</span>
+                      <span
+                        className={`font-semibold ${driftPct > 0 ? 'text-amber-400' : driftPct < 0 ? 'text-blue-400' : 'text-emerald-400'}`}
+                        title="Drift = actual % − target %"
+                      >
+                        Drift {driftPct > 0 ? `+${driftPct.toFixed(1)}` : driftPct.toFixed(1)} pts
+                      </span>
+                    </>
                   ) : (
-                    <div className="text-right text-[10px] text-slate-500 italic shrink-0 hidden sm:block">
-                      No positions
-                    </div>
+                    <span className="text-slate-500 italic font-sans">Save to see drift</span>
                   )}
-
-                  {/* Remove Button for Desktop */}
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveRow(index)}
-                    disabled={isSubmitting || rows.length <= 1}
-                    className="hidden sm:flex p-2 text-slate-400 hover:text-rose-400 disabled:opacity-30 rounded-lg hover:bg-slate-900 transition-colors"
-                    title="Remove target"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
                 </div>
               </div>
             );
           })}
+          <datalist id="known-sectors">
+            {KNOWN_SECTORS.map((s) => (
+              <option key={s} value={s} />
+            ))}
+          </datalist>
         </div>
 
         {/* Total Sum Bar & Validation */}
@@ -236,20 +253,39 @@ export const TargetAllocationForm: React.FC<TargetAllocationFormProps> = ({
 
           <div className="flex items-center justify-between sm:justify-end gap-2 font-mono">
             <span className="text-slate-400">Total Allocation:</span>
-            <span className={`font-bold ${totalPercent === 100 ? 'text-emerald-400' : 'text-amber-400'}`}>
-              {totalPercent.toFixed(0)}%
+            <span
+              className={`font-bold ${
+                isOverAllocated ? 'text-rose-400' : totalPercent === 100 ? 'text-emerald-400' : 'text-amber-400'
+              }`}
+            >
+              {totalPercent}%
             </span>
-            {totalPercent !== 100 && (
-              <span className="text-[10px] text-amber-400 bg-amber-950/80 px-1.5 py-0.5 rounded border border-amber-800/80">
-                (Target 100%)
+            {isOverAllocated ? (
+              <span className="text-[10px] text-rose-300 bg-rose-950/80 px-1.5 py-0.5 rounded border border-rose-800/80">
+                Over 100%
               </span>
+            ) : (
+              totalPercent < 100 && (
+                <span
+                  className="text-[10px] text-amber-400 bg-amber-950/80 px-1.5 py-0.5 rounded border border-amber-800/80"
+                  title="The rest is treated as unallocated"
+                >
+                  {round2(100 - totalPercent)}% unallocated
+                </span>
+              )
             )}
           </div>
         </div>
 
+        {isOverAllocated && (
+          <p className="text-[11px] text-rose-300" role="alert">
+            Targets can add up to at most 100%. Lower one or more sectors to save.
+          </p>
+        )}
+
         <button
           type="submit"
-          disabled={isSubmitting}
+          disabled={isSubmitting || isOverAllocated || duplicateCategories.size > 0}
           className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold text-xs rounded-lg transition-all shadow-md shadow-blue-950/60 disabled:opacity-50 min-h-[40px]"
         >
           {isSubmitting ? (
