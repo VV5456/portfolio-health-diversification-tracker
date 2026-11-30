@@ -1008,3 +1008,37 @@ Every live what-if called the scenario tool **twice**, and one attempt failed wi
 
 **Interview angle:**
 - *"How did you implement authentication?"* Email and password with bcrypt (cost 12). Sessions are short JWTs in an httpOnly, SameSite=Lax, Secure cookie, so there's no token in localStorage. A `tokenVersion` claim lets me revoke all sessions (log out everywhere, password reset). Login responses are generic and constant-time, sign-up and login are rate-limited, and production refuses to start without a strong secret.
+
+---
+
+## 30. test(e2e): full end-to-end check of phases A and B, and a chat prompt fix it found
+
+The rule from now on is **a real end-to-end test after every phase**: the browser, the live stack, and the **production build**, not just unit tests or curl.
+
+**E2E results:**
+
+| # | Check | Result |
+|---|---|---|
+| 1 | `npm test` and `npm run build` | ✅ 275/275, build ok |
+| 2 | **Production build in Chrome** (Express serving the SPA with helmet's strict **Content-Security-Policy**) | ✅ Page, styles and scripts load, the dashboard shows live data, and a clean reload has no console errors. (One "cannot reach API" error came from a page load I interrupted by navigating again; a clean reload doesn't reproduce it.) |
+| 3 | **Auth in a real browser** (the page's own `fetch`) | ✅ Signup 201. **`document.cookie` does not contain `piq_session`** (httpOnly works). `/me` 200 because the browser sends the cookie automatically. Logout, then `/me` 401. Wrong password 401 `INVALID_CREDENTIALS` with no cookie set. Login, then `/me` 200. |
+| 4 | Regression in the production build | ✅ Chat what-if card. Adding a WIPRO holding through the form showed "added successfully" with a live price. Delete through the modal went back to 4 holdings with no console errors. |
+| 5 | **Failover drill in the browser** (production build, `GROQ_API_KEY` invalid) | ✅ After a re-run (see the lesson below), the server log proves it: `Groq/qwen failed → served by fallback Gemini` for the summary, and `gpt-oss-120b failed → gpt-oss-20b failed → Gemini` for chat. Each broken Groq model was tried **once**, then skipped thanks to the auth-failure cooldown. |
+
+**Bug found and fixed (prompt):** in the drill, Gemini read *"Show me ₹50,000 split equally between TCS and ITC"* as **adding to the user's existing portfolio**. Groq treated it as a **new** portfolio. The rule "add_to_current to add to their portfolio, else new" was too loose for a different model. It now says to use `add_to_current` **only** when the user says they're adding to their existing portfolio, and `new` for a budget or a portfolio described on its own.
+
+| Question | Gemini (before) | Gemini (after) | Groq (after) |
+|---|---|---|---|
+| "Show me ₹50,000 split equally between TCS and ITC" | add_to_current ❌ | **new** ✅ | **new** ✅ |
+| "What if I add 20 SUNPHARMA to my portfolio?" | n/a | add_to_current ✅ | add_to_current ✅ |
+| "I want to build a portfolio with ₹1 lakh: 60% INFY, 40% HDFCBANK" | n/a | new ✅ | n/a |
+
+**Lesson: my first failover drill was invalid.** The browser chat "worked", but the server log had no failover lines. Investigating showed **three** `node dist/server.js` processes running. My cleanup matched on the project folder path, and processes started as `node dist/server.js` (a relative path) didn't contain it. An earlier production server **with the valid Groq key** was still answering on port 4000. The fix:
+- A cleanup script that kills by **listening port** *and* by command line.
+- Each drill now first confirms there is **exactly one** listener on the port and one server process.
+- Each result is **proven from the server's log**, not inferred from the UI.
+
+**Concepts:**
+- **A passing UI test can be a false positive.** If the system under test isn't the one you think, everything "works". Verify your test setup (which process, which config) and look for positive evidence, such as the fallback log line.
+- **Test the production build, not just dev.** Helmet's CSP only applies when Express serves the SPA, which is production. Dev (Vite) would never have shown a CSP problem.
+- **Prompts are model-specific contracts.** An instruction one model reads correctly can be ambiguous to another. With failover across vendors, the prompt must be explicit enough for **every** model in the chain, and drills should run the same questions through each.
