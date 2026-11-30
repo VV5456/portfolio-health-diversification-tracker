@@ -9,7 +9,7 @@ import { TargetsRepository } from '../repositories/targetsRepository.js';
 import { DigestRepository } from '../repositories/digestRepository.js';
 import { MarketDataService } from '../services/marketDataService.js';
 import { LLMService } from '../services/llmService.js';
-import { GroqAdapter } from '../services/llm/groqAdapter.js';
+import { buildProviderChain } from '../services/llm/providerChain.js';
 import { runDigest } from '../jobs/weeklyDigest.js';
 
 async function main() {
@@ -24,7 +24,11 @@ async function main() {
       digestRepo: new DigestRepository(),
       marketData: new MarketDataService({ baseUrl: config.marketDataBaseUrl }),
       llmService: new LLMService(
-        new GroqAdapter({ apiKey: config.groqApiKey, model: config.groqModel, timeoutMs: config.groqTimeoutMs })
+        buildProviderChain(
+          config.llmSummaryChain,
+          { groq: config.groqApiKey, gemini: config.geminiApiKey },
+          { purpose: 'summary', timeoutMs: config.groqTimeoutMs }
+        )
       )
     });
     if (digest) console.log(JSON.stringify(digest, null, 2));

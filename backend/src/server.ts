@@ -6,7 +6,7 @@ import { HoldingsRepository } from './repositories/holdingsRepository.js';
 import { TargetsRepository } from './repositories/targetsRepository.js';
 import { MarketDataService } from './services/marketDataService.js';
 import { LLMService } from './services/llmService.js';
-import { GroqAdapter } from './services/llm/groqAdapter.js';
+import { buildProviderChain } from './services/llm/providerChain.js';
 import { DEFAULT_USER_ID } from './config/constants.js';
 import { DigestRepository } from './repositories/digestRepository.js';
 import { startDigestCron } from './jobs/weeklyDigest.js';
@@ -23,24 +23,32 @@ async function main() {
   const holdingsRepo = new HoldingsRepository();
   const targetsRepo = new TargetsRepository();
   const marketData = new MarketDataService({ baseUrl: config.marketDataBaseUrl });
+
+  // LLM provider chains with automatic failover (e.g. Groq → Gemini).
+  const llmKeys = { groq: config.groqApiKey, groqChat: config.groqChatApiKey, gemini: config.geminiApiKey };
+  const summaryProvider = buildProviderChain(config.llmSummaryChain, llmKeys, {
+    purpose: 'summary',
+    timeoutMs: config.groqTimeoutMs
+  });
+  const chatProvider = buildProviderChain(config.llmChatChain, llmKeys, {
+    purpose: 'chat',
+    // A what-if turn makes 2 model calls; allow more time than the one-shot summary.
+    timeoutMs: Math.max(config.groqTimeoutMs, 30000),
+    // Providers reserve this against per-minute token limits; chat answers are short.
+    maxCompletionTokens: 500
+  });
+  console.log(`[llm] summary chain: ${summaryProvider.labels.join(' → ')}`);
+  console.log(`[llm] chat chain:    ${chatProvider.labels.join(' → ')}`);
+
   const deps = {
     userId: DEFAULT_USER_ID,
     holdingsRepo,
     targetsRepo,
     digestRepo: new DigestRepository(),
     marketData,
-    llmService: new LLMService(
-      new GroqAdapter({ apiKey: config.groqApiKey, model: config.groqModel, timeoutMs: config.groqTimeoutMs })
-    ),
+    llmService: new LLMService(summaryProvider),
     chatService: new ChatService({
-      provider: new GroqAdapter({
-        apiKey: config.groqApiKey,
-        model: config.groqChatModel,
-        // A what-if turn makes 2 model calls; allow more time than the one-shot summary.
-        timeoutMs: Math.max(config.groqTimeoutMs, 30000),
-        // Groq reserves this against the per-minute token limit; chat answers are short.
-        maxCompletionTokens: 500
-      }),
+      provider: chatProvider,
       userId: DEFAULT_USER_ID,
       holdingsRepo,
       targetsRepo,
@@ -49,10 +57,6 @@ async function main() {
     chatRateLimitPerMin: config.chatRateLimitPerMin,
     isDbReady: isMongoConnected
   };
-
-  if (!config.groqApiKey) {
-    console.warn('[llm] GROQ_API_KEY is not set: AI summaries will use the rule-based fallback.');
-  }
 
   const app = createApp(deps, {
     corsOrigin: config.nodeEnv === 'production' ? undefined : config.corsOrigin,

@@ -880,3 +880,38 @@ Every live what-if called the scenario tool **twice**, and one attempt failed wi
 - **Find deployment bugs before deploying.** Thinking through "what does `req.ip` look like in production?" caught this without a live deploy, and a test now pins it.
 
 **How to verify:** `cd backend && npx vitest run tests/api/chat.api.test.ts`.
+
+---
+
+## 27. feat(llm): provider-agnostic adapter with automatic failover (Groq → Gemini)
+
+*First commit on the `multi-user` branch, which prepares PortfolioIQ for public users.*
+
+**What changed:**
+- **`backend/src/services/llm/openAICompatibleAdapter.ts`:** one adapter for *any* OpenAI-compatible API, configured by `{ name, baseUrl, apiKey, model, extraBody }`. It keeps everything the Groq adapter had: tool calling, typed errors (`RATE_LIMITED` with `retry-after`, `TOOL_CALL_FAILED`, `TIMEOUT`…), `<think>` stripping and the output-token budget.
+- **`groqAdapter.ts`** is now a 30-line preset with Groq's URL and per-model reasoning settings. All existing imports and tests work unchanged. **`geminiAdapter.ts`** is a new preset for Google Gemini's OpenAI-compatible endpoint.
+- **`failoverProvider.ts`:** tries providers in order, moving on after a rate limit, timeout, network error, 5xx, bad or missing key, or unparseable tool call. A rate-limited provider is **skipped until its `retry-after` passes**. If everyone is cooling down, it reports the shortest wait.
+- **`providerChain.ts`** plus **`config/env.ts`:** chains come from env, e.g. `LLM_CHAT_CHAIN=groq:openai/gpt-oss-120b,groq:openai/gpt-oss-20b,gemini:gemini-2.5-flash`. Providers without a key are skipped with a warning. The optional `GROQ_CHAT_API_KEY` exists for key isolation, not capacity.
+- **`server.ts` and `scripts/runDigest.ts`** build the summary and chat chains, and log them at startup.
+- **Tests:** 23 new, **253 passing** in total.
+
+**Why:** For public users, one provider's free quota or outage must not take the AI features down. The question was whether separate API keys for summary and chat would help. **They don't:** Groq's limits are per **account** and per **model**. The 429 we hit said *"Rate limit reached for model … in organization …"*. Separate **models**, and especially separate **vendors**, do add real capacity and resilience.
+
+**Verified live:**
+- The server starts with `summary chain: Groq/qwen/qwen3.8-27b` and `chat chain: Groq/openai/gpt-oss-120b → Groq/openai/gpt-oss-20b`. Gemini is skipped until `GEMINI_API_KEY` is set.
+- **Failover drill:** with `LLM_CHAT_CHAIN="groq:no-such-model-xyz,groq:openai/gpt-oss-20b"`, the log showed `no-such-model-xyz failed (HTTP_ERROR); trying … gpt-oss-20b`, then `served by fallback …`. The user got a normal answer with no error.
+- *Pending:* a live probe of Gemini's tool calling once `GEMINI_API_KEY` is added.
+
+**Concepts:**
+- **Program to the protocol, not the vendor.** Groq, Gemini, Cerebras, OpenRouter and Together all speak the OpenAI Chat Completions format, so switching vendors is configuration, not code. This is the adapter pattern again, one level up.
+- **Failover vs retry.** A *retry* asks the same provider again, which is useful for a 1-second blip. A *failover* asks a different provider, which is useful when one is rate-limited or down. A **cooldown** stops you hammering a provider you already know is limited, a lightweight circuit breaker.
+- **Which errors deserve failover.** Provider errors (limits, outages, bad keys, model quirks) do. **Programming errors (`TypeError`) don't:** they would fail on every provider, and hiding them makes bugs harder to find. A test pins this.
+- **Capacity math.** Free limits are per account and per model, so `gpt-oss-120b → gpt-oss-20b → Gemini` is three independent pools.
+- **Privacy across vendors.** Each extra provider receives users' portfolio analysis. Google's free Gemini tier may use prompts to improve its products, which must be disclosed to public users, or avoided by using a paid tier.
+
+**How to verify:**
+- `cd backend && npx vitest run tests/services/failoverProvider.test.ts` gives 23 passed.
+- Start the server and look for the `[llm] … chain:` lines.
+
+**Interview angle:**
+- *"What happens if your LLM provider goes down?"* Every call goes through a failover chain across models and vendors, and rate-limited providers cool down. If *everything* fails, the existing rule-based fallback still produces a summary, so the AI is never a single point of failure.

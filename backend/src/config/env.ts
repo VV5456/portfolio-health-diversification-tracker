@@ -34,6 +34,13 @@ export interface AppConfig {
   groqChatModel: string;
   /** Chat requests allowed per client IP per minute. */
   chatRateLimitPerMin: number;
+  /** Optional separate Groq key for the chatbot (isolation/rotation; limits are per account). */
+  groqChatApiKey: string;
+  geminiApiKey: string;
+  geminiModel: string;
+  /** Ordered failover chains, "provider:model,provider:model". */
+  llmSummaryChain: string;
+  llmChatChain: string;
   marketDataBaseUrl?: string;
   enableDigestCron: boolean;
   digestCron: string;
@@ -41,18 +48,27 @@ export interface AppConfig {
 }
 
 export function getConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const groqModel = env.GROQ_MODEL || 'qwen/qwen3.8-27b';
+  const groqChatModel = env.GROQ_CHAT_MODEL || 'openai/gpt-oss-120b';
+  const geminiModel = env.GEMINI_MODEL || 'gemini-2.5-flash';
   return {
     nodeEnv: env.NODE_ENV || 'development',
     port: int(env.PORT, 4000),
     mongoUri: env.MONGODB_URI || 'mongodb://localhost:27017/portfolioiq',
     corsOrigin: env.CORS_ORIGIN || 'http://localhost:3000',
     groqApiKey: env.GROQ_API_KEY || '',
-    groqModel: env.GROQ_MODEL || 'qwen/qwen3.8-27b',
+    groqModel,
     groqTimeoutMs: int(env.GROQ_TIMEOUT_MS, 15000),
     // gpt-oss-120b produced clean tool-call arguments in testing; Qwen mangled numeric
     // argument names (e.g. "rupees_number"), costing extra round trips.
-    groqChatModel: env.GROQ_CHAT_MODEL || 'openai/gpt-oss-120b',
+    groqChatModel,
     chatRateLimitPerMin: int(env.CHAT_RATE_LIMIT_PER_MIN, 20),
+    groqChatApiKey: env.GROQ_CHAT_API_KEY || '',
+    geminiApiKey: env.GEMINI_API_KEY || '',
+    geminiModel,
+    // Each model has its own per-minute/per-day limit, so chaining models adds real capacity.
+    llmSummaryChain: env.LLM_SUMMARY_CHAIN || `groq:${groqModel},gemini:${geminiModel}`,
+    llmChatChain: env.LLM_CHAT_CHAIN || `groq:${groqChatModel},groq:openai/gpt-oss-20b,gemini:${geminiModel}`,
     marketDataBaseUrl: env.MARKET_DATA_BASE_URL || undefined,
     enableDigestCron: bool(env.ENABLE_DIGEST_CRON, true),
     // Every Monday at 09:00 (in digestTimezone)
