@@ -10,6 +10,7 @@ import { GroqAdapter } from './services/llm/groqAdapter.js';
 import { DEFAULT_USER_ID } from './config/constants.js';
 import { DigestRepository } from './repositories/digestRepository.js';
 import { startDigestCron } from './jobs/weeklyDigest.js';
+import { ChatService } from './services/chat/chatService.js';
 
 async function main() {
   loadEnv();
@@ -19,15 +20,33 @@ async function main() {
   console.log(`[db] connected to ${config.mongoUri.replace(/\/\/[^@]*@/, '//***@')}`);
 
   // Composition root: the ONLY place concrete implementations are chosen.
+  const holdingsRepo = new HoldingsRepository();
+  const targetsRepo = new TargetsRepository();
+  const marketData = new MarketDataService({ baseUrl: config.marketDataBaseUrl });
   const deps = {
     userId: DEFAULT_USER_ID,
-    holdingsRepo: new HoldingsRepository(),
-    targetsRepo: new TargetsRepository(),
+    holdingsRepo,
+    targetsRepo,
     digestRepo: new DigestRepository(),
-    marketData: new MarketDataService({ baseUrl: config.marketDataBaseUrl }),
+    marketData,
     llmService: new LLMService(
       new GroqAdapter({ apiKey: config.groqApiKey, model: config.groqModel, timeoutMs: config.groqTimeoutMs })
     ),
+    chatService: new ChatService({
+      provider: new GroqAdapter({
+        apiKey: config.groqApiKey,
+        model: config.groqChatModel,
+        // A what-if turn makes 2 model calls; allow more time than the one-shot summary.
+        timeoutMs: Math.max(config.groqTimeoutMs, 30000),
+        // Groq reserves this against the per-minute token limit; chat answers are short.
+        maxCompletionTokens: 500
+      }),
+      userId: DEFAULT_USER_ID,
+      holdingsRepo,
+      targetsRepo,
+      marketData
+    }),
+    chatRateLimitPerMin: config.chatRateLimitPerMin,
     isDbReady: isMongoConnected
   };
 

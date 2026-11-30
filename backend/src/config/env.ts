@@ -30,6 +30,10 @@ export interface AppConfig {
   groqApiKey: string;
   groqModel: string;
   groqTimeoutMs: number;
+  /** Model for the chatbot (needs reliable tool calling). */
+  groqChatModel: string;
+  /** Chat requests allowed per client IP per minute. */
+  chatRateLimitPerMin: number;
   marketDataBaseUrl?: string;
   enableDigestCron: boolean;
   digestCron: string;
@@ -45,6 +49,10 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     groqApiKey: env.GROQ_API_KEY || '',
     groqModel: env.GROQ_MODEL || 'qwen/qwen3.8-27b',
     groqTimeoutMs: int(env.GROQ_TIMEOUT_MS, 15000),
+    // gpt-oss-120b produced clean tool-call arguments in testing; Qwen mangled numeric
+    // argument names (e.g. "rupees_number"), costing extra round trips.
+    groqChatModel: env.GROQ_CHAT_MODEL || 'openai/gpt-oss-120b',
+    chatRateLimitPerMin: int(env.CHAT_RATE_LIMIT_PER_MIN, 20),
     marketDataBaseUrl: env.MARKET_DATA_BASE_URL || undefined,
     enableDigestCron: bool(env.ENABLE_DIGEST_CRON, true),
     // Every Monday at 09:00 (in digestTimezone)

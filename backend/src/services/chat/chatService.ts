@@ -68,11 +68,19 @@ export class ChatService {
     this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
-  /** One model call; if Groq says "retry in ≤12 s", wait and try once more. */
+  /**
+   * One model call, retried once when it is worth it:
+   *  - Groq rejected a malformed tool call (TOOL_CALL_FAILED): models are non-deterministic, retry now.
+   *  - Rate limited with retry-after ≤ 12 s: wait, then retry.
+   */
   private async callModel(messages: ChatTurn[], tools?: ToolDefinition[]) {
     try {
       return await this.deps.provider.chat(messages, tools);
     } catch (err) {
+      if (err instanceof LLMProviderError && err.code === 'TOOL_CALL_FAILED') {
+        console.warn('[chat] model produced an unparseable tool call; retrying once');
+        return this.deps.provider.chat(messages, tools);
+      }
       if (isRateLimit(err) && err.retryAfterSec !== undefined && err.retryAfterSec <= MAX_AUTO_RETRY_WAIT_SEC) {
         console.warn(`[chat] rate limited; retrying in ${err.retryAfterSec}s`);
         await this.sleep(Math.ceil(err.retryAfterSec * 1000) + 250);
@@ -122,6 +130,7 @@ export class ChatService {
           for (const call of completion.toolCalls) {
             toolsUsed.push(call.name);
             const result = await executeChatTool(call, toolDeps);
+            if (!result.ok) console.warn(`[chat] tool ${call.name} returned an error to the model: ${result.content} (args: ${call.arguments.slice(0, 300)})`);
             if (result.scenario) scenario = result.scenario;
             messages.push({ role: 'tool', toolCallId: call.id, content: result.content });
           }

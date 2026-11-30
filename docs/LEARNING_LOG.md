@@ -771,3 +771,47 @@ After the fixes, three live questions in a row all succeeded with `source: llm`:
 **Interview angle:**
 - *"How do you stop a chatbot hallucinating numbers?"* It never computes anything. Current figures come from the analytics engine as context, and hypotheticals come from a tool that runs the same engine. The prompt forbids other numbers, and the tests verify what's fed to the model.
 - *"How did you deal with LLM rate limits?"* I measured the prompt, cut it by 25%, lowered the output reservation, capped history, and added a single `retry-after`-aware retry with a friendly message when the wait is too long.
+
+---
+
+## 24. feat(api): POST /api/chat with validation, rate limit and a tool-calling-friendly model
+
+**What changed:**
+- **`backend/src/controllers/chatController.ts`:** validates the conversation.
+  - 1–20 messages.
+  - `role` must be `user` or `assistant`. A smuggled `system` role is rejected.
+  - Content must be non-empty and at most 2,000 characters.
+  - The last message must be from the user.
+- **`backend/src/middleware/rateLimit.ts`:** a fixed-window, in-memory limiter per client IP. The default is 20 requests a minute (`CHAT_RATE_LIMIT_PER_MIN`). Over the limit it returns 429 `RATE_LIMITED` with a `Retry-After` header.
+- **`backend/src/routes/index.ts`, `server.ts`:** `POST /api/chat` is wired through the composition root. The chat gets its own `GroqAdapter`: model `GROQ_CHAT_MODEL`, 500 output tokens, 30 s timeout.
+- **`backend/src/services/chat/chatTools.ts`:**
+  - The tool parameter is now `rupees`.
+  - **Tolerant argument parsing:** keys are mapped by prefix, and Indian-formatted strings like `"1,00,000"` are accepted.
+- **`groqAdapter.ts` / `chatService.ts`:** Groq's 400 `tool_use_failed` becomes `TOOL_CALL_FAILED`, which is retried once.
+- **`docs/api-contract.md`:** `POST /api/chat` documented.
+- **Tests:**
+  - `tests/api/chat.api.test.ts`: 12 tests, real Express and Mongo with a scripted model.
+  - `tests/services/chatTools.test.ts`: 12 tests.
+  - 2 more adapter and service tests.
+  - Total: **229 passing**.
+
+**What live testing found (and the fix):**
+Every live what-if called the scenario tool **twice**, and one attempt failed with HTTP 400 *"Failed to call a function"*. Looking at the raw tool calls showed `qwen/qwen3.8-27b` on Groq **mangling numeric argument names**: `amountInrR`, then `rupees_number`, `rupees_`, `shares_number`. Our validator rejected those, so the model retried. Sometimes Groq rejected the call outright.
+- The same three prompts sent to `openai/gpt-oss-120b` produced **clean arguments every time**, in 0.6–0.9 s. That's now the chat default, configurable via `GROQ_CHAT_MODEL`. The dashboard summary stays on Qwen, which works well there.
+- Defence in depth: prefix-based key mapping and the `tool_use_failed` retry mean a model quirk costs nothing instead of breaking the turn.
+- The result after the fix: one scenario call per what-if, and no errors in the server log.
+
+**Also tightened:** a live answer ended with *"…unless you also diversify into other sectors"*, a conditional nudge the regex guardrail doesn't catch. The prompt now forbids suggestions "not even conditionally" and says "describe effects, leave decisions to the user".
+
+**Concepts:**
+- **Validate the role field.** If a client could send `role: "system"`, they could rewrite the bot's rules: *prompt injection through the API*. Only `user` and `assistant` are accepted, and the system prompt is always built server-side.
+- **Rate limiting as cost control.** Each chat message spends a shared, limited LLM quota. A per-IP limiter stops one tab or script draining it for everyone. A fixed window is simple, and it isn't perfect at window edges. Token-bucket or sliding windows smooth that out, and multiple servers would need a shared store such as Redis.
+- **Choose models by measured behaviour.** Both models "support tool calling" on paper. Only logging the raw arguments revealed which one produces valid ones. Probe before you commit to a model.
+- **Be liberal in what you accept (Postel's law), within limits.** Mapping `rupees_number` to `rupees` is safe because the value is still validated as a positive number afterwards.
+
+**How to verify:**
+- `npm test` gives 229 passed.
+- Live: start the server, then `curl -X POST localhost:4000/api/chat -H "Content-Type: application/json" -d '{"messages":[{"role":"user","content":"What if I add 20 SUNPHARMA?"}]}'`
+
+**Interview angle:**
+- *"What went wrong when you integrated tool calling?"* The model sometimes produced tool arguments with mangled names. I diagnosed it by logging the raw tool calls, switched to a model that produced clean arguments, and made the parser tolerant, so a quirk costs nothing. Then I verified each fix live.

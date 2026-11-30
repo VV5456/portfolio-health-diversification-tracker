@@ -193,4 +193,10 @@ describe('GroqAdapter rate limits and token budget', () => {
     expect(new GroqAdapter({ apiKey: 'k' }).buildRequestBody('s', 'u').max_completion_tokens).toBe(1024);
     expect(new GroqAdapter({ apiKey: 'k', maxCompletionTokens: 500 }).buildChatRequestBody([]).max_completion_tokens).toBe(500);
   });
+
+  it('maps Groq "tool_use_failed" (HTTP 400) to TOOL_CALL_FAILED', async () => {
+    const fetchImpl = fakeFetch({ error: { message: 'Failed to call a function.', code: 'tool_use_failed', failed_generation: '...' } }, 400);
+    const err = await new GroqAdapter({ apiKey: 'k', fetchImpl }).chat([{ role: 'user', content: 'x' }]).catch((e) => e);
+    expect(err).toMatchObject({ code: 'TOOL_CALL_FAILED', status: 400 });
+  });
 });

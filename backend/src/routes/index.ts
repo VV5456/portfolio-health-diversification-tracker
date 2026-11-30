@@ -3,17 +3,25 @@ import { createHoldingsController, HoldingsControllerDeps } from '../controllers
 import { createTargetsController } from '../controllers/targetsController.js';
 import { createAnalysisController, AnalysisControllerDeps } from '../controllers/analysisController.js';
 import { createDigestController, DigestControllerDeps } from '../controllers/digestController.js';
+import { createChatController, ChatControllerDeps } from '../controllers/chatController.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
 
 export type ApiDeps = HoldingsControllerDeps &
   AnalysisControllerDeps &
-  DigestControllerDeps & { isDbReady?: () => boolean };
+  DigestControllerDeps &
+  ChatControllerDeps & {
+    isDbReady?: () => boolean;
+    /** Chat requests per client IP per minute (default 20). */
+    chatRateLimitPerMin?: number;
+  };
 
 /**
  * The 6 REST endpoints (+ health). Mounted at /api by app.ts.
  *   GET  /holdings     POST /holdings     DELETE /holdings/:stockSymbol
  *   GET  /targets      POST /targets
  *   GET  /analysis
- * Plus read-only GET /digests (weekly snapshots saved by the cron job).
+ * Plus read-only GET /digests (weekly snapshots saved by the cron job)
+ * and POST /chat (the "Ask PortfolioIQ" assistant, rate-limited, read-only).
  */
 export function createApiRouter(deps: ApiDeps): Router {
   const router = Router();
@@ -21,6 +29,7 @@ export function createApiRouter(deps: ApiDeps): Router {
   const targets = createTargetsController(deps);
   const analysis = createAnalysisController(deps);
   const digests = createDigestController(deps);
+  const chat = createChatController(deps);
 
   router.get('/health', (_req, res) => {
     const db = deps.isDbReady ? deps.isDbReady() : true;
@@ -36,6 +45,7 @@ export function createApiRouter(deps: ApiDeps): Router {
 
   router.get('/analysis', analysis.get);
   router.get('/digests', digests.list);
+  router.post('/chat', createRateLimiter({ limit: deps.chatRateLimitPerMin ?? 20 }), chat.send);
 
   return router;
 }

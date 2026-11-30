@@ -15,6 +15,7 @@ Money is in INR. Percentages are numbers on a 0–100 scale, rounded to 2 decima
 | 400 | `INVALID_INPUT` | Validation failure, missing body or malformed JSON |
 | 400 | `UNKNOWN_SYMBOL` | New holding whose ticker does not exist on Yahoo (NSE) |
 | 400 | `TARGETS_EXCEED_100` | The resulting target set would total more than 100% |
+| 429 | `RATE_LIMITED` | Too many `POST /api/chat` requests from this client (default 20/min). A `Retry-After` header is set |
 | 404 | `NOT_FOUND` | Unknown `/api` route, or deleting a holding that doesn't exist |
 | 500 | `INTERNAL_SERVER_ERROR` | Unexpected error. Details are logged server-side and never returned. |
 
@@ -135,3 +136,60 @@ interface Digest {
 ```
 
 Digests are written by the weekly cron job (Mondays 09:00 IST by default) or by `npm run digest`.
+
+## `POST /api/chat`: "Ask PortfolioIQ" assistant
+
+This is a stateless conversation endpoint. The browser sends the conversation, and the server stores nothing. The assistant is **read-only**: it never changes holdings or targets.
+
+```json
+{ "messages": [
+  { "role": "user", "content": "What is my biggest risk?" },
+  { "role": "assistant", "content": "Your top three holdings are 78% of the value..." },
+  { "role": "user", "content": "What if I add ₹50,000 of SUNPHARMA?" }
+] }
+```
+
+**Validation:**
+- 1–20 messages.
+- `role` must be `user` or `assistant`. `system` is rejected.
+- `content` must be a non-empty string of at most 2,000 characters.
+- The **last** message must be from the user.
+
+Only the last 10 messages are sent to the model.
+
+**Rate limit:** 20 requests per minute per client IP, configured with `CHAT_RATE_LIMIT_PER_MIN`. Over the limit you get 429 `RATE_LIMITED` with a `Retry-After` header.
+
+**`200` response:**
+
+```ts
+interface ChatResponse {
+  reply: string;
+  source: 'llm' | 'guardrail' | 'fallback';
+  scenario?: ScenarioResult;   // present when the assistant ran a what-if this turn
+  toolsUsed: string[];         // e.g. ["analyze_portfolio_scenario"]
+}
+interface ScenarioResult {
+  mode: 'new' | 'add_to_current';
+  positions: { symbol: string; sector: string; price: number; shares: number; cost: number;
+               requestedAmountInr?: number; leftoverInr?: number }[];
+  newInvestment: number;        // ₹ spent on the new positions (whole shares)
+  leftoverCash: number;         // ₹ not spent because only whole shares can be bought
+  unknownSymbols: string[];     // not found on NSE
+  unavailableSymbols: string[]; // could not be priced right now
+  targetsSource: 'scenario' | 'saved' | 'none';
+  notes: string[];
+  analysis: Omit<PortfolioAnalysis, 'aiSummary' | 'aiSummarySource'>;  // same engine as GET /api/analysis
+}
+```
+
+The three `source` values:
+
+| `source` | Meaning |
+|---|---|
+| `llm` | The model's answer passed the advice guardrail |
+| `guardrail` | The model's answer contained advice and was replaced with a standard refusal that points to facts and what-ifs |
+| `fallback` | The model is unavailable (no key, error, timeout) or rate-limited. A friendly message is returned, still with status 200 |
+
+**Tools the model can call (server-side):**
+- `analyze_portfolio_scenario({ mode, positions: [{symbol, shares | amountInr}], targets? })` runs the analysis engine on a hypothetical portfolio, using in-memory data.
+- `lookup_stock({ symbol })` returns whether the symbol exists, its sector and its live price.

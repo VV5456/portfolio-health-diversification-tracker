@@ -190,4 +190,15 @@ describe('ChatService', () => {
     expect((sent[0] as any).content).toBe('x'.repeat(1200) + '…');
     expect((sent.at(-1) as any).content).toBe('question 14');
   });
+
+  it('retries once immediately when Groq rejects a malformed tool call', async () => {
+    const provider = new ScriptedProvider([
+      new LLMProviderError('Groq HTTP 400: Failed to call a function', 'TOOL_CALL_FAILED', 400),
+      text('Your portfolio is worth ₹10,000.')
+    ]);
+    const r = await make(provider).reply([{ role: 'user', content: 'value?' }]);
+    expect(r.source).toBe('llm');
+    expect(provider.calls).toHaveLength(2);
+    expect(sleeps).toEqual([]);
+  });
 });

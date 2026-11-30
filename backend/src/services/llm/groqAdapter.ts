@@ -187,9 +187,12 @@ export class GroqAdapter implements LLMProvider, ChatProvider {
     if (!response.ok) {
       const detail = typeof data?.error?.message === 'string' ? data.error.message : 'unknown error';
       const retryAfter = Number.parseFloat(response.headers.get('retry-after') ?? '');
+      // Groq returns 400 "tool_use_failed" when the model emits a tool call it can't parse.
+      const code =
+        response.status === 429 ? 'RATE_LIMITED' : data?.error?.code === 'tool_use_failed' ? 'TOOL_CALL_FAILED' : 'HTTP_ERROR';
       throw new LLMProviderError(
         `Groq HTTP ${response.status}: ${detail}`,
-        response.status === 429 ? 'RATE_LIMITED' : 'HTTP_ERROR',
+        code,
         response.status,
         Number.isFinite(retryAfter) ? retryAfter : undefined
       );

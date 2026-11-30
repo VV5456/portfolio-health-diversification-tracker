@@ -5,7 +5,8 @@ import { TargetsRepository } from '../../src/repositories/targetsRepository.js';
 import { DigestRepository } from '../../src/repositories/digestRepository.js';
 import { MarketDataService, MarketDataError, MarketPriceResult, SymbolLookup } from '../../src/services/marketDataService.js';
 import { LLMService } from '../../src/services/llmService.js';
-import { LLMProvider } from '../../src/services/llm/llmProvider.js';
+import { ChatCompletion, ChatProvider, ChatTurn, LLMProvider, ToolDefinition } from '../../src/services/llm/llmProvider.js';
+import { ChatService } from '../../src/services/chat/chatService.js';
 
 export const TEST_USER = 'test-user';
 
@@ -53,14 +54,40 @@ export class FakeLLM implements LLMProvider {
   }
 }
 
+/**
+ * Stand-in for the Groq chat model: plays back queued completions (or errors) in order,
+ * then keeps returning `defaultReply`. Records every request it received.
+ */
+export class FakeChatModel implements ChatProvider {
+  queue: Array<ChatCompletion | Error> = [];
+  defaultReply = 'Your portfolio is worth ₹10,000.';
+  calls: ChatTurn[][] = [];
+
+  async chat(messages: ChatTurn[], _tools?: ToolDefinition[]): Promise<ChatCompletion> {
+    this.calls.push(messages);
+    const next = this.queue.shift();
+    if (next instanceof Error) throw next;
+    return next ?? { content: this.defaultReply, toolCalls: [] };
+  }
+}
+
 /** Real Express app + real Mongo repositories (in-memory DB); only Yahoo and Groq are faked. */
-export function buildTestApp(options: { isDbReady?: () => boolean } = {}) {
+export function buildTestApp(options: { isDbReady?: () => boolean; chatRateLimitPerMin?: number } = {}) {
   const marketData = new FakeMarketData();
   const llm = new FakeLLM();
+  const chatModel = new FakeChatModel();
   const holdingsRepo = new HoldingsRepository();
   const targetsRepo = new TargetsRepository();
   const digestRepo = new DigestRepository();
   const llmService = new LLMService(llm);
+  const chatService = new ChatService({
+    provider: chatModel,
+    userId: TEST_USER,
+    holdingsRepo,
+    targetsRepo,
+    marketData,
+    sleep: async () => {}
+  });
   const app: Express = createApp({
     userId: TEST_USER,
     holdingsRepo,
@@ -68,7 +95,9 @@ export function buildTestApp(options: { isDbReady?: () => boolean } = {}) {
     digestRepo,
     marketData,
     llmService,
+    chatService,
+    chatRateLimitPerMin: options.chatRateLimitPerMin,
     isDbReady: options.isDbReady
   });
-  return { app, marketData, llm, llmService, holdingsRepo, targetsRepo, digestRepo };
+  return { app, marketData, llm, llmService, chatModel, chatService, holdingsRepo, targetsRepo, digestRepo };
 }
