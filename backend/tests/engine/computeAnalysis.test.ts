@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { computeAnalysis, PriceFetcher } from '../../src/engine/computeAnalysis.js';
+import { computeAnalysis, PriceFetcher, PRICE_FETCH_CONCURRENCY } from '../../src/engine/computeAnalysis.js';
 import { IHoldingsRepository as HoldingsRepository } from '../../src/types/index.js';
 import { ITargetsRepository as TargetsRepository } from '../../src/types/index.js';
 import { Holding, TargetAllocation } from '../../src/types/index.js';
@@ -370,6 +370,25 @@ describe('Portfolio Analysis Engine (computeAnalysis)', () => {
       };
       await computeAnalysis('u', mockHoldingsRepo, mockTargetsRepo, priceFetcher);
       expect(maxInFlight).toBe(4);
+    });
+
+    it(`caps simultaneous price requests at PRICE_FETCH_CONCURRENCY for large portfolios`, async () => {
+      vi.mocked(mockHoldingsRepo.getHoldings).mockResolvedValue(
+        Array.from({ length: 25 }, (_, i) => ({ ...base, stockSymbol: `S${i}`, quantity: 1, avgBuyPrice: 1, sector: 'IT' }))
+      );
+      vi.mocked(mockTargetsRepo.getTargets).mockResolvedValue([]);
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const priceFetcher: PriceFetcher = async () => {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, 2));
+        inFlight--;
+        return { price: 2, isCached: false };
+      };
+      const a = await computeAnalysis('u', mockHoldingsRepo, mockTargetsRepo, priceFetcher);
+      expect(maxInFlight).toBe(PRICE_FETCH_CONCURRENCY);
+      expect(a.totalValue).toBe(50);
     });
 
     it('reports aiSummarySource from the LLM service', async () => {

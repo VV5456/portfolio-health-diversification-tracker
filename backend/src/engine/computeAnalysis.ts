@@ -1,6 +1,7 @@
 import { normalizeCategory } from '../config/sectorLookup.js';
 import { LLMService, ExplanationResult } from '../services/llmService.js';
 import { generateFallbackSummary } from '../services/llmFallback.js';
+import { mapWithConcurrency } from '../utils/mapWithConcurrency.js';
 import {
   Holding,
   CalculatedHolding,
@@ -10,6 +11,9 @@ import {
   IHoldingsRepository,
   ITargetsRepository
 } from '../types/index.js';
+
+/** Max simultaneous price requests per analysis. */
+export const PRICE_FETCH_CONCURRENCY = 6;
 
 export type PriceFetcher = (
   symbol: string,
@@ -103,8 +107,9 @@ export async function computeAnalysis(
     return { ...(emptyAnalysis as PortfolioAnalysis), aiSummary: summary, aiSummarySource: source };
   }
 
-  // 1. Price every holding in parallel (was sequential: ~N x network latency).
-  const outcomes = await Promise.all(rawHoldings.map((h) => resolvePrice(h, priceFetcher)));
+  // 1. Price holdings in parallel (was sequential: ~N x network latency), capped so a large
+  //    portfolio does not burst the free price API. resolvePrice never throws.
+  const outcomes = await mapWithConcurrency(rawHoldings, PRICE_FETCH_CONCURRENCY, (h) => resolvePrice(h, priceFetcher));
 
   const priced: Array<{
     holding: Holding;

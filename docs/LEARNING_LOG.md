@@ -268,3 +268,26 @@ Before committing, I checked every one of the 58 symbols against `https://query1
 **Interview angle:**
 - *"How do you classify stocks into sectors?"* With a curated symbol-to-sector map of 58 large-cap NSE stocks, verified against the price provider. Anything unmapped goes to "Other", so analysis never fails because of an unknown sector.
 - *"What happens when a company renames its ticker?"* The old symbol 404s on Yahoo. New holdings get rejected with `UNKNOWN_SYMBOL`. Existing ones keep working from their cached price and are flagged. Fixing it means a one-line map update.
+
+---
+
+## 9. perf(engine): cap concurrent price requests at 6
+
+**What changed:**
+- **`backend/src/utils/mapWithConcurrency.ts`:** a small worker-pool helper, `mapWithConcurrency(items, limit, fn)`.
+- **`backend/src/engine/computeAnalysis.ts`:** prices holdings through it, with `PRICE_FETCH_CONCURRENCY = 6`, instead of an unbounded `Promise.all`.
+- **Tests:** 5 for the helper, plus 1 engine test with a 25-holding portfolio showing at most 6 requests in flight.
+
+**Why:** While verifying the sector map, sending all 58 Yahoo requests at once made 6 of them fail. Unbounded `Promise.all` was fine for a 4-stock portfolio, but a 40-stock one would hit Yahoo with 40 requests at the same moment. Some would fail and those holdings would show cached prices for no reason. Capping at 6 keeps most of the speed-up: 25 holdings take about ⌈25/6⌉ = 5 round trips instead of 25.
+
+**Concepts:**
+- **Bounded concurrency (a worker pool).** Start `limit` async "workers". Each loops: claim the next index, `await` the work, repeat. When all workers finish, every item has been processed and at most `limit` were ever in flight.
+- **Why `next++` is safe.** JavaScript runs your code on one thread. Workers only interleave at `await` points, so reading and incrementing `next` happens atomically between awaits. There are no locks, unlike threads in Java or Go.
+- **Order preservation.** Results go into `results[i]` by input index, not by completion order, so the output lines up with the input like `Promise.all`.
+- **Trade-off.** Unbounded is fastest but fragile. Sequential is the most robust but slow. Bounded sits in between. Libraries such as `p-limit` do the same thing; writing it yourself takes 15 lines and makes a good interview exercise.
+
+**How to verify:** `cd backend && npx vitest run` gives 131 passed.
+
+**Interview angle:**
+- *"Implement `Promise.all` with a concurrency limit."* This is a classic question, and the code here is the answer: a worker pool sharing an index counter.
+- *"How would you handle rate limits more robustly?"* Add retry with exponential backoff and jitter on 429/5xx, plus a short-lived price cache (for example 60 s) so repeated dashboard loads don't refetch. Both are listed as future work.
