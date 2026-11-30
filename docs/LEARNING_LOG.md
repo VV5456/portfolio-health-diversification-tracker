@@ -956,3 +956,55 @@ Every live what-if called the scenario tool **twice**, and one attempt failed wi
 
 **Interview angle:**
 - *"How do you know your fallback works?"* I ran drills with the primary deliberately broken. That's how I found a retired default model and a protocol detail (thought signatures) that only show up in a real multi-step tool conversation.
+
+---
+
+## 29. feat(auth): email/password accounts with JWT sessions in httpOnly cookies
+
+**What changed:**
+- **`models/User.ts`, `repositories/userRepository.ts`:**
+  - The `users` collection, with a unique, lower-cased `email`, `passwordHash`, `emailVerified`, `tokenVersion`, and hashed one-time token fields for later steps.
+  - `toPublicUser()` guarantees the hash never leaves the server.
+- **`services/auth/password.ts`:**
+  - bcrypt hashing at cost 12.
+  - A 10-character minimum and a **72-byte maximum**, because bcrypt silently ignores anything after 72 bytes.
+  - A `DUMMY_HASH` so logins with unknown emails take as long as wrong passwords.
+- **`services/auth/session.ts`:**
+  - JWTs signed with HS256, and the **algorithm is pinned** on verify.
+  - The cookie is `httpOnly`, `SameSite=Lax`, `Secure` in production, and lasts 7 days.
+- **`middleware/auth.ts`:**
+  - `requireAuth` verifies the token, **loads the user on every request**, and checks `tokenVersion`.
+  - `requireVerified` (403) is ready for the AI features.
+- **`controllers/authController.ts`, `routes/auth.ts`:** `POST /api/auth/signup`, `/login`, `/logout`, `/logout-all` and `GET /api/auth/me`. Sign-up and login are rate-limited.
+- **`app.ts`:** `helmet()` adds security headers, and `cookie-parser` reads the session cookie.
+- **`config/env.ts`, `server.ts`:**
+  - `resolveJwtSecret()` makes production **refuse to start** without a strong (32+ character) `JWT_SECRET`.
+  - Development falls back to a random per-process secret with a warning.
+  - A strong secret was generated into the local, git-ignored `backend/.env`.
+- **Tests:** `tests/api/auth.api.test.ts`, 18 tests. The total is **275 passing**.
+
+**Why:** Public users need their own accounts and private portfolios. This step adds identity. Next, every data route uses it.
+
+**Verified live** (real server and MongoDB, with a throwaway user that was deleted afterwards):
+- Sign-up returned 201 and an HttpOnly cookie, and `/me` returned 200.
+- A second "device" logged in.
+- A wrong password got a generic 401.
+- **Log out everywhere** made both devices' `/me` return 401.
+- The stored hash starts `$2b$12$` (bcrypt, cost 12).
+- CSP, HSTS and nosniff headers are present.
+
+**Concepts:**
+- **Never store passwords, store slow salted hashes.** bcrypt includes a random salt, so identical passwords hash differently, and it is deliberately slow (cost 12 is about 250 ms). That makes offline guessing of a leaked database expensive.
+- **Why a cookie and not localStorage?** Anything in localStorage can be read by any script on the page, so one XSS bug leaks every session. An `httpOnly` cookie is invisible to JavaScript, and the browser attaches it automatically.
+- **CSRF and `SameSite=Lax`.** Cookies are sent automatically, so another site could try to make your browser call our API. `SameSite=Lax` stops the cookie being sent on cross-site POSTs. The app is also same-origin and the API only accepts JSON.
+- **Stateless JWT vs revocation.** A JWT is valid until it expires, so how do you log someone out everywhere? Each token carries the user's `tokenVersion`, and `requireAuth` compares it with the database. Bumping the number revokes every outstanding token at once. Loading the user on each request also means a deleted account loses access instantly.
+- **Pin the JWT algorithm.** Some libraries accept `alg: none` if you don't specify the allowed algorithms. `jwt.verify(…, { algorithms: ['HS256'] })` closes that hole, and a test sends an `alg: none` token to prove it's rejected.
+- **Don't leak which accounts exist.** Login says "Incorrect email or password" for both cases, and always runs one bcrypt comparison, so response *timing* doesn't give it away either.
+- **Fail fast on unsafe config.** A production server with a weak or missing secret would accept forged sessions. It's better to crash at startup with a clear message.
+
+**How to verify:**
+- `cd backend && npx vitest run tests/api/auth.api.test.ts` gives 18 passed.
+- Live: `curl -c jar -X POST localhost:4000/api/auth/signup -H "Content-Type: application/json" -d '{"email":"you@example.com","password":"a-strong-pass"}'`, then `curl -b jar localhost:4000/api/auth/me`.
+
+**Interview angle:**
+- *"How did you implement authentication?"* Email and password with bcrypt (cost 12). Sessions are short JWTs in an httpOnly, SameSite=Lax, Secure cookie, so there's no token in localStorage. A `tokenVersion` claim lets me revoke all sessions (log out everywhere, password reset). Login responses are generic and constant-time, sign-up and login are rate-limited, and production refuses to start without a strong secret.

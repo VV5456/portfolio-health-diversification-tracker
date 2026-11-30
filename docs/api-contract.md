@@ -193,3 +193,27 @@ The three `source` values:
 **Tools the model can call (server-side):**
 - `analyze_portfolio_scenario({ mode, positions: [{symbol, shares | amountInr}], targets? })` runs the analysis engine on a hypothetical portfolio, using in-memory data.
 - `lookup_stock({ symbol })` returns whether the symbol exists, its sector and its live price.
+
+## Accounts: `/api/auth`
+
+Sessions use an **httpOnly, SameSite=Lax cookie** `piq_session`, which is `Secure` in production. It holds a signed JWT (HS256) with `{ sub: userId, v: tokenVersion }` and is valid for 7 days. Page JavaScript never sees the token.
+
+```ts
+interface PublicUser { id: string; email: string; emailVerified: boolean; createdAt: string }
+```
+
+| Method | Path | Auth | Body | Success | Errors |
+|---|---|---|---|---|---|
+| POST | `/api/auth/signup` | none | `{ email, password }` | `201 { user }` and the session cookie | 400 `INVALID_INPUT` (invalid email; password not 10–72 bytes), 409 `EMAIL_TAKEN`, 429 |
+| POST | `/api/auth/login` | none | `{ email, password }` | `200 { user }` and the session cookie | 401 `INVALID_CREDENTIALS` (the same message for an unknown email and a wrong password), 429 |
+| POST | `/api/auth/logout` | none | n/a | `200`, cookie cleared | n/a |
+| POST | `/api/auth/logout-all` | session | n/a | `200`, **every** session on every device invalidated | 401 |
+| GET | `/api/auth/me` | session | n/a | `200 { user }` | 401 `UNAUTHENTICATED` |
+
+**Rules:**
+- Emails are stored lower-cased, so they're unique case-insensitively.
+- Passwords are hashed with bcrypt at cost 12 and never returned.
+- Sign-up and login are limited to 10 attempts per minute per IP (`AUTH_RATE_LIMIT_PER_MIN`).
+- A session stops working immediately if the account is deleted, or if its `tokenVersion` changes (log out everywhere, or password reset).
+
+> Data routes (`/holdings`, `/targets`, `/analysis`, `/digests`, `/chat`) become per-user and require a session in the next step.

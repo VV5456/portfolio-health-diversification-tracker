@@ -3,6 +3,7 @@ import { createApp } from '../../src/app.js';
 import { HoldingsRepository } from '../../src/repositories/holdingsRepository.js';
 import { TargetsRepository } from '../../src/repositories/targetsRepository.js';
 import { DigestRepository } from '../../src/repositories/digestRepository.js';
+import { UserRepository } from '../../src/repositories/userRepository.js';
 import { MarketDataService, MarketDataError, MarketPriceResult, SymbolLookup } from '../../src/services/marketDataService.js';
 import { LLMService } from '../../src/services/llmService.js';
 import { ChatCompletion, ChatProvider, ChatTurn, LLMProvider, ToolDefinition } from '../../src/services/llm/llmProvider.js';
@@ -72,8 +73,15 @@ export class FakeChatModel implements ChatProvider {
 }
 
 /** Real Express app + real Mongo repositories (in-memory DB); only Yahoo and Groq are faked. */
+export const TEST_JWT_SECRET = 'test-secret-that-is-at-least-32-characters-long';
+
 export function buildTestApp(
-  options: { isDbReady?: () => boolean; chatRateLimitPerMin?: number; trustProxy?: number } = {}
+  options: {
+    isDbReady?: () => boolean;
+    chatRateLimitPerMin?: number;
+    trustProxy?: number;
+    authRateLimitPerMin?: number;
+  } = {}
 ) {
   const marketData = new FakeMarketData();
   const llm = new FakeLLM();
@@ -81,6 +89,7 @@ export function buildTestApp(
   const holdingsRepo = new HoldingsRepository();
   const targetsRepo = new TargetsRepository();
   const digestRepo = new DigestRepository();
+  const userRepo = new UserRepository();
   const llmService = new LLMService(llm);
   const chatService = new ChatService({
     provider: chatModel,
@@ -99,7 +108,12 @@ export function buildTestApp(
     llmService,
     chatService,
     chatRateLimitPerMin: options.chatRateLimitPerMin,
+    userRepo,
+    session: { secret: TEST_JWT_SECRET, ttlDays: 7, secureCookies: false },
+    // Low bcrypt cost keeps tests fast (production uses 12).
+    bcryptRounds: 4,
+    authRateLimitPerMin: options.authRateLimitPerMin ?? 1000,
     isDbReady: options.isDbReady
   }, { trustProxy: options.trustProxy });
-  return { app, marketData, llm, llmService, chatModel, chatService, holdingsRepo, targetsRepo, digestRepo };
+  return { app, marketData, llm, llmService, chatModel, chatService, holdingsRepo, targetsRepo, digestRepo, userRepo };
 }

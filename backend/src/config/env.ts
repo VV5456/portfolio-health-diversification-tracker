@@ -41,6 +41,13 @@ export interface AppConfig {
   /** Ordered failover chains, "provider:model,provider:model". */
   llmSummaryChain: string;
   llmChatChain: string;
+  /** HMAC secret for session JWTs. Required (≥32 chars) in production. */
+  jwtSecret: string;
+  sessionTtlDays: number;
+  /** bcrypt cost factor (each +1 doubles hashing time). */
+  bcryptRounds: number;
+  /** Sign-up/login attempts per client IP per minute. */
+  authRateLimitPerMin: number;
   marketDataBaseUrl?: string;
   enableDigestCron: boolean;
   digestCron: string;
@@ -69,10 +76,29 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     // Each model has its own per-minute/per-day limit, so chaining models adds real capacity.
     llmSummaryChain: env.LLM_SUMMARY_CHAIN || `groq:${groqModel},gemini:${geminiModel}`,
     llmChatChain: env.LLM_CHAT_CHAIN || `groq:${groqChatModel},groq:openai/gpt-oss-20b,gemini:${geminiModel}`,
+    jwtSecret: env.JWT_SECRET || '',
+    sessionTtlDays: int(env.SESSION_TTL_DAYS, 7),
+    bcryptRounds: int(env.BCRYPT_ROUNDS, 12),
+    authRateLimitPerMin: int(env.AUTH_RATE_LIMIT_PER_MIN, 10),
     marketDataBaseUrl: env.MARKET_DATA_BASE_URL || undefined,
     enableDigestCron: bool(env.ENABLE_DIGEST_CRON, true),
     // Every Monday at 09:00 (in digestTimezone)
     digestCron: env.DIGEST_CRON || '0 9 * * 1',
     digestTimezone: env.DIGEST_TIMEZONE || 'Asia/Kolkata'
   };
+}
+
+export const MIN_JWT_SECRET_LENGTH = 32;
+
+/**
+ * Returns the session secret to use, failing fast in production if it is missing or weak.
+ * In development a random per-process secret keeps things working (sessions reset on restart).
+ */
+export function resolveJwtSecret(config: Pick<AppConfig, 'jwtSecret' | 'nodeEnv'>, randomSecret: () => string): string {
+  if (config.jwtSecret.length >= MIN_JWT_SECRET_LENGTH) return config.jwtSecret;
+  if (config.nodeEnv === 'production') {
+    throw new Error(`JWT_SECRET must be set to at least ${MIN_JWT_SECRET_LENGTH} characters in production.`);
+  }
+  console.warn('[auth] JWT_SECRET not set (or too short): using a random development secret; sessions reset on restart.');
+  return randomSecret();
 }

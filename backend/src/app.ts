@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { Express } from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
 import { createApiRouter, ApiDeps } from './routes/index.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 
@@ -21,17 +23,22 @@ export interface AppOptions {
  * Builds the Express app from injected dependencies (no DB connection, no listen),
  * which keeps it testable with supertest.
  *
- * Request pipeline:  cors -> JSON body parser -> /api router -> API 404 -> [static React app] -> error handler
+ * Request pipeline:  helmet -> cors -> JSON body -> cookies -> /api router -> API 404 -> [static React app] -> error handler
  */
 export function createApp(deps: ApiDeps, options: AppOptions = {}): Express {
   const app = express();
   app.disable('x-powered-by');
   if (options.trustProxy) app.set('trust proxy', options.trustProxy);
 
+  // Security headers: Content-Security-Policy, X-Content-Type-Options, frame-ancestors, HSTS…
+  app.use(helmet());
+
   if (options.corsOrigin) {
-    app.use(cors({ origin: options.corsOrigin.split(',').map((o) => o.trim()) }));
+    // credentials: true so the dev frontend may send the session cookie if it calls :4000 directly.
+    app.use(cors({ origin: options.corsOrigin.split(',').map((o) => o.trim()), credentials: true }));
   }
   app.use(express.json({ limit: '100kb' }));
+  app.use(cookieParser());
 
   app.use('/api', createApiRouter(deps));
   app.use('/api', notFoundHandler);

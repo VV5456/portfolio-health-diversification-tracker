@@ -5,6 +5,7 @@ import { connectMongo, disconnectMongo } from '../../src/db/mongo.js';
 import '../../src/models/Holding.js';
 import '../../src/models/TargetAllocation.js';
 import '../../src/models/Digest.js';
+import '../../src/models/User.js';
 
 /**
  * Spins up a throwaway in-memory MongoDB per test file.

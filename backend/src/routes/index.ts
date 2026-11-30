@@ -5,6 +5,10 @@ import { createAnalysisController, AnalysisControllerDeps } from '../controllers
 import { createDigestController, DigestControllerDeps } from '../controllers/digestController.js';
 import { createChatController, ChatControllerDeps } from '../controllers/chatController.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
+import { createRequireAuth } from '../middleware/auth.js';
+import { createAuthRouter } from './auth.js';
+import { IUserRepository } from '../repositories/userRepository.js';
+import { SessionConfig } from '../services/auth/session.js';
 
 export type ApiDeps = HoldingsControllerDeps &
   AnalysisControllerDeps &
@@ -13,6 +17,11 @@ export type ApiDeps = HoldingsControllerDeps &
     isDbReady?: () => boolean;
     /** Chat requests per client IP per minute (default 20). */
     chatRateLimitPerMin?: number;
+    /** Accounts and sessions. */
+    userRepo: IUserRepository;
+    session: SessionConfig;
+    bcryptRounds: number;
+    authRateLimitPerMin?: number;
   };
 
 /**
@@ -30,11 +39,15 @@ export function createApiRouter(deps: ApiDeps): Router {
   const analysis = createAnalysisController(deps);
   const digests = createDigestController(deps);
   const chat = createChatController(deps);
+  const requireAuth = createRequireAuth({ userRepo: deps.userRepo, jwtSecret: deps.session.secret });
 
   router.get('/health', (_req, res) => {
     const db = deps.isDbReady ? deps.isDbReady() : true;
     res.status(db ? 200 : 503).json({ status: db ? 'ok' : 'degraded', db: db ? 'connected' : 'disconnected' });
   });
+
+  // Accounts: signup / login / logout / me
+  router.use('/auth', createAuthRouter({ ...deps, requireAuth }));
 
   router.get('/holdings', holdings.list);
   router.post('/holdings', holdings.save);

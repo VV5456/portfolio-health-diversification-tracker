@@ -1,5 +1,7 @@
 import path from 'node:path';
-import { loadEnv, getConfig } from './config/env.js';
+import { randomBytes } from 'node:crypto';
+import { loadEnv, getConfig, resolveJwtSecret } from './config/env.js';
+import { UserRepository } from './repositories/userRepository.js';
 import { createApp } from './app.js';
 import { connectMongo, disconnectMongo, isMongoConnected } from './db/mongo.js';
 import { HoldingsRepository } from './repositories/holdingsRepository.js';
@@ -15,6 +17,8 @@ import { ChatService } from './services/chat/chatService.js';
 async function main() {
   loadEnv();
   const config = getConfig();
+  // Fail fast (before connecting anything) if production has no strong session secret.
+  const jwtSecret = resolveJwtSecret(config, () => randomBytes(48).toString('base64url'));
 
   await connectMongo(config.mongoUri);
   console.log(`[db] connected to ${config.mongoUri.replace(/\/\/[^@]*@/, '//***@')}`);
@@ -55,6 +59,10 @@ async function main() {
       marketData
     }),
     chatRateLimitPerMin: config.chatRateLimitPerMin,
+    userRepo: new UserRepository(),
+    session: { secret: jwtSecret, ttlDays: config.sessionTtlDays, secureCookies: config.nodeEnv === 'production' },
+    bcryptRounds: config.bcryptRounds,
+    authRateLimitPerMin: config.authRateLimitPerMin,
     isDbReady: isMongoConnected
   };
 
