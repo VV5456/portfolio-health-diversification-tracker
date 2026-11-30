@@ -1,154 +1,60 @@
-# Database Specification
+# Database (MongoDB)
 
-## 1. Data Model Overview
-The system uses **Amazon DynamoDB**, a managed NoSQL database service.
+- **Engine:** MongoDB 7. Locally it runs with `docker compose up -d`: container `portfolioiq-mongo`, volume `portfolioiq-mongo-data`. In production it runs on MongoDB Atlas.
+- **ODM:** Mongoose 8, with models in `backend/src/models`.
+- **Database:** `portfolioiq`. The name comes from `MONGODB_URI`, and the default is `mongodb://localhost:27017/portfolioiq`.
 
-For the MVP, a single partition key (`userId = "default-user"`) is used for local single-tenant testing while maintaining full multi-tenant extensibility for future user authentication integrations.
+All timestamps are stored as ISO-8601 strings, so the JSON API shape is identical to what is stored. `versionKey` is disabled, and `_id` is projected out of every API response.
 
----
+## Collections
 
-## 2. DynamoDB Tables Schema
+### `holdings` (`models/Holding.ts`)
 
-### 2.1 Table: `Holdings`
-Stores user stock holdings along with buy price, sector, and cached market prices.
+| Field | Type | Notes |
+|---|---|---|
+| `userId` | string, required | `"default-user"` (single-tenant) |
+| `stockSymbol` | string, required | NSE ticker, upper-case |
+| `quantity` | number, required, > 0 | |
+| `avgBuyPrice` | number, required, > 0 | INR |
+| `sector` | string, required | Derived from `config/sector-mapping.json` |
+| `addedAt`, `updatedAt` | string (ISO) | `addedAt` is kept on update |
+| `lastKnownPrice` | number, optional | Price cache, used when Yahoo is down |
+| `lastFetchedAt` | string, optional | When `lastKnownPrice` was fetched |
 
-* **Billing Mode:** PAY_PER_REQUEST (On-Demand)
-* **Partition Key (PK):** `userId` (String)
-* **Sort Key (SK):** `stockSymbol` (String)
+**Index:** `{ userId: 1, stockSymbol: 1 }` is **unique**. It enforces one row per stock per user and serves every holdings query.
 
-#### Attributes
-| Attribute | DynamoDB Type | Required | Description | Example |
-|---|---|---|---|---|
-| `userId` | String (S) | Yes | Partition key for user identification | `"default-user"` |
-| `stockSymbol` | String (S) | Yes | Sort key, stock ticker symbol (uppercase) | `"TCS"` |
-| `quantity` | Number (N) | Yes | Total shares held | `10` |
-| `avgBuyPrice` | Number (N) | Yes | Average buy price per share | `3800.50` |
-| `sector` | String (S) | Yes | Industry sector classification | `"IT"` |
-| `addedAt` | String (S) | Yes | ISO 8601 creation timestamp | `"2026-09-18T10:00:00.000Z"` |
-| `updatedAt` | String (S) | Yes | ISO 8601 update timestamp | `"2026-09-18T10:00:00.000Z"` |
-| `lastKnownPrice` | Number (N) | No | Last fetched market price (cache) | `4120.00` |
-| `lastFetchedAt` | String (S) | No | ISO 8601 timestamp of last price fetch | `"2026-09-18T10:05:00.000Z"` |
+The price-cache write uses `updateOne` **without upsert**, so a cache write can never recreate a deleted holding (audit finding #6).
 
-#### Primary Access Patterns
-1. **Get All Holdings:** `Query(PK = userId)` -> Returns list of holdings.
-2. **Get Single Holding:** `GetItem(PK = userId, SK = stockSymbol)` -> Returns single holding.
-3. **Put/Update Holding:** `PutItem` -> Adds new or updates existing holding.
-4. **Delete Holding:** `DeleteItem(PK = userId, SK = stockSymbol)` -> Deletes holding.
-5. **Update Price Cache:** `UpdateItem` -> Updates `lastKnownPrice` and `lastFetchedAt`.
+### `targetallocations` (`models/TargetAllocation.ts`)
 
----
+| Field | Type | Notes |
+|---|---|---|
+| `userId` | string, required | |
+| `category` | string, required | Canonical sector name (`IT`, `Banking`…), or a custom category |
+| `targetPercent` | number, 0–100 | The **sum** must be ≤ 100. This is enforced in the controller, because it is a rule across documents. |
+| `updatedAt` | string (ISO) | |
 
-### 2.2 Table: `TargetAllocation`
-Stores target allocation percentages defined by the user per sector/category.
+**Index:** `{ userId: 1, category: 1 }` is **unique**.
 
-* **Billing Mode:** PAY_PER_REQUEST (On-Demand)
-* **Partition Key (PK):** `userId` (String)
-* **Sort Key (SK):** `category` (String)
+`replaceTargets` runs a single `bulkWrite`: a `replaceOne` upsert for each submitted category, plus `deleteMany` for categories `$nin` the submitted list.
 
-#### Attributes
-| Attribute | DynamoDB Type | Required | Description | Example |
-|---|---|---|---|---|
-| `userId` | String (S) | Yes | Partition key for user identification | `"default-user"` |
-| `category` | String (S) | Yes | Sort key, sector name or category | `"IT"` |
-| `targetPercent` | Number (N) | Yes | User target allocation percentage | `30` |
-| `updatedAt` | String (S) | Yes | ISO 8601 update timestamp | `"2026-09-18T10:00:00.000Z"` |
+### `digests` (`models/Digest.ts`)
 
-#### Primary Access Patterns
-1. **Get All Targets:** `Query(PK = userId)` -> Returns list of target allocation objects.
-2. **Put/Update Target:** `PutItem` -> Saves target allocation for category.
+Each document is an immutable weekly snapshot of the analysis. It holds `userId`, `generatedAt`, `holdingsCount` and the totals, plus `sectorBreakdown`, `concentration` and `targetDrift` (stored as Mixed), `aiSummary`, `aiSummarySource` and `unpricedSymbols`.
 
----
+**Index:** `{ userId: 1, generatedAt: -1 }` serves "latest N digests for a user", covering both the filter and the sort.
 
-### 2.3 Table: `Snapshots` (Nice-to-Have / Post-MVP)
-Stores historical weekly portfolio snapshots for trend visualization.
+## Why these choices
 
-> **Infrastructure Status Note:** As per MVP boundary rules, the `SnapshotsTable` resource is **not** included in the core AWS SAM infrastructure template (`infra/template.yaml`). If historical snapshot tracking is enabled post-MVP, this table schema and corresponding IAM permissions will be added to the infrastructure specification.
+- **Document model fits.** Each holding and target is a small, self-contained record, and there are no joins. The analysis combines the two collections in application code.
+- **Unique compound indexes** reproduce the old DynamoDB primary keys: partition key `userId` plus sort key `stockSymbol` / `category`. Upserts are therefore idempotent, and duplicates are impossible even under concurrent requests.
+- **Indexes are synced at startup.** `connectMongo()` calls `syncIndexes()` on every model, so a fresh database or Atlas cluster gets the right indexes automatically.
+- **Mixed type for digest sub-objects.** Digests are written once and read whole, never queried by those inner fields, so a strict sub-schema would add work without benefit.
 
-#### Schema Overview (For Future Implementation)
-* **Billing Mode:** PAY_PER_REQUEST (On-Demand)
-* **Partition Key (PK):** `userId` (String)
-* **Sort Key (SK):** `snapshotDate` (String - ISO 8601 Date e.g., `"2026-09-18"`)
-| Attribute | DynamoDB Type | Required | Description |
-|---|---|---|---|
-| `userId` | String (S) | Yes | Partition key |
-| `snapshotDate` | String (S) | Yes | Sort key (YYYY-MM-DD) |
-| `totalValue` | Number (N) | Yes | Total portfolio value at snapshot |
-| `totalInvested` | Number (N) | Yes | Total invested capital at snapshot |
-| `gainLossPercent` | Number (N) | Yes | Portfolio gain/loss percentage |
-| `concentrationTop1Percent` | Number (N) | Yes | Weight of largest holding |
-| `concentrationTop3Percent` | Number (N) | Yes | Combined weight of top 3 holdings |
-| `sectorBreakdown` | Map (M) | Yes | Map of `{ "IT": 54.0, "Banking": 22.0 }` |
+## Symbol → sector map
 
----
+`backend/src/config/sector-mapping.json` holds **58 NSE symbols across 19 sectors**. Every symbol was checked against Yahoo (`<SYMBOL>.NS`) in Nov 2026. Unmapped symbols get the sector `Other`. Lookups accept `TCS`, `tcs`, `TCS.NS` and `TCS.BO`.
 
-## 3. Sector Lookup Mapping Strategy
+## Data from the AWS version
 
-To avoid external paid sector data provider APIs, a static sector mapping file is bundled with the backend (`backend/src/config/sector-mapping.json`).
-
-### Sector Lookup Table (~50 Indian Equities)
-```json
-{
-  "TCS": "IT",
-  "INFY": "IT",
-  "WIPRO": "IT",
-  "HCLTECH": "IT",
-  "TECHM": "IT",
-  "LTIM": "IT",
-  "HDFCBANK": "Banking",
-  "ICICIBANK": "Banking",
-  "SBIN": "Banking",
-  "KOTAKBANK": "Banking",
-  "AXISBANK": "Banking",
-  "INDUSINDBK": "Banking",
-  "RELIANCE": "Energy",
-  "ONGC": "Energy",
-  "NTPC": "Energy",
-  "POWERGRID": "Energy",
-  "BPCL": "Energy",
-  "ITC": "FMCG",
-  "HUNVR": "FMCG",
-  "NESTLEIND": "FMCG",
-  "BRITANNIA": "FMCG",
-  "TATAMOTORS": "Automobile",
-  "M&M": "Automobile",
-  "MARUTI": "Automobile",
-  "BAJAJ-AUTO": "Automobile",
-  "HEROMOTOCO": "Automobile",
-  "SUNPHARMA": "Pharmaceuticals",
-  "DRREDDY": "Pharmaceuticals",
-  "CIPLA": "Pharmaceuticals",
-  "DIVISLAB": "Pharmaceuticals",
-  "TATASTEEL": "Metals",
-  "JSWSTEEL": "Metals",
-  "HINDALCO": "Metals",
-  "LT": "Infrastructure",
-  "ULTRACEMCO": "Cement",
-  "ASIANPAINT": "Consumer Durables",
-  "TITAN": "Consumer Durables",
-  "BHARTIARTL": "Telecom"
-}
-```
-
-*If a stock symbol is not present in the lookup map, the sector defaults to `"Other"`.*
-
----
-
-## 4. Price Caching & Fallback Architecture
-
-```
-[Market Price Integration Flow]
-            │
-            ▼
-    Fetch live price via Yahoo Finance API
-            │
-      ┌─────┴─────┐
-   Success?     Failed?
-      │           │
-      YES         NO
-      │           │
-      ▼           ▼
-Update price     Read lastKnownPrice
-& update         from DynamoDB Holdings
-lastFetchedAt     Set isPriceCached = true
-Set isPriceCached = false
-```
+`scripts/seed/aws-export.json` contains the 2 holdings and 2 targets exported from DynamoDB before teardown. Restore them with `npm run seed -- --aws`. Load the demo portfolio instead with `npm run seed`.

@@ -1,159 +1,93 @@
-# System Architecture
+# System Architecture (MERN)
+
+> The original serverless AWS design (API Gateway + 7 Lambdas + DynamoDB + Bedrock + EventBridge) was migrated to MERN in Nov 2026. See [decisions.md](decisions.md) ADR-6 for why, and [STUDY_GUIDE.md](STUDY_GUIDE.md) for the AWS → MERN mapping.
 
 ## 1. Overview
-The Portfolio Health & Diversification Tracker is a serverless application built on AWS that provides retail investors in India with a clear, plain-language view of their portfolio health, concentration risk, sector breakdown, and target allocation drift.
 
-Crucially, the system is **purely descriptive**—it does not offer investment recommendations, trading execution, or financial advice.
+PortfolioIQ gives retail investors in India a plain-language view of their equity portfolio. It covers:
 
----
+- value and gain/loss
+- concentration risk
+- sector breakdown
+- drift from target allocations
 
-## 2. High-Level Architecture Diagram
+On top of these numbers it adds a 2–4 sentence AI summary, which is **guardrailed so it can never give investment advice**.
 
-```mermaid
-flowchart TD
-    subgraph Frontend_Layer ["Frontend Layer (S3 / Amplify Hosting)"]
-        UI["Web App: Entry Forms & Risk Dashboard"]
-    end
+It is a single-user app. Every request acts on `DEFAULT_USER_ID = "default-user"`. Multi-user authentication is future work.
 
-    subgraph API_Layer ["API Layer (AWS API Gateway)"]
-        APIGW["API Gateway (HTTP API)"]
-    end
+## 2. Components
 
-    subgraph Backend_Lambda ["Backend Compute (AWS Lambda)"]
-        L_Holdings["Save/Get/Delete Holdings Lambda"]
-        L_Targets["Save/Get Targets Lambda"]
-        L_Analysis["Analysis API Lambda"]
-        L_Scheduled["Scheduled Analyzer Lambda"]
-    end
-
-    subgraph Core_Engine ["Centralized Domain Logic"]
-        Engine["Portfolio Analysis Engine (computeAnalysis)"]
-    end
-
-    subgraph External_Services ["External Services & AI"]
-        MarketData["Market Data Service (Yahoo Finance API)"]
-        GeminiBedrock["LLM Explanation Service (Gemini / Bedrock)"]
-        SNS_SES["Notification Service (SNS / SES)"]
-    end
-
-    subgraph Database_Layer ["Data Persistence (AWS DynamoDB)"]
-        DDB_Holdings[("Holdings Table")]
-        DDB_Targets[("TargetAllocation Table")]
-        DDB_Snapshots[("Snapshots Table (Optional)")]
-    end
-
-    subgraph Scheduler ["Event Trigger"]
-        EB["EventBridge Weekly Schedule"]
-    end
-
-    UI -->|REST API Requests| APIGW
-    APIGW -->|/holdings| L_Holdings
-    APIGW -->|/targets| L_Targets
-    APIGW -->|GET /analysis| L_Analysis
-
-    L_Holdings -->|Read/Write| DDB_Holdings
-    L_Targets -->|Read/Write| DDB_Targets
-
-    L_Analysis --> Engine
-    EB -->|Weekly Trigger| L_Scheduled
-    L_Scheduled --> Engine
-
-    Engine -->|Query Holdings & Targets| DDB_Holdings
-    Engine -->|Query Targets| DDB_Targets
-    Engine -->|Fetch Live Prices| MarketData
-    Engine -->|Generate Plain Text Explanation| GeminiBedrock
-    L_Scheduled -->|Send Digest| SNS_SES
-    L_Scheduled -.->|Save Weekly Snapshot| DDB_Snapshots
+```
+                 ┌──────────────────────────── Browser ────────────────────────────┐
+                 │  React 18 + Vite + Tailwind  (frontend/)                         │
+                 │  fetch('/api/...')  — always relative, same origin               │
+                 └───────────────┬──────────────────────────────────────────────────┘
+       dev: Vite :3000 proxies /api ──┐            prod: Express serves frontend/dist
+                                      ▼
+┌──────────────────────────────── Express 5 API (backend/, Node ≥ 20) ─────────────────────────────┐
+│ app.ts      cors (dev only) → express.json → /api router → 404 → static SPA → errorHandler       │
+│ routes/     GET/POST /holdings · DELETE /holdings/:symbol · GET/POST /targets · GET /analysis    │
+│             GET /digests · GET /health                                                           │
+│ controllers/  validation + orchestration (thin)                                                  │
+│ engine/computeAnalysis.ts   ← the ONLY place portfolio math lives                                │
+│ services/  marketDataService (Yahoo) · llmService (prompt → Groq → validator → fallback)         │
+│ repositories/  Holdings · Targets · Digest  (behind interfaces)                                  │
+│ jobs/weeklyDigest.ts   node-cron "0 9 * * 1" Asia/Kolkata → computeAnalysis → digests            │
+└────────┬───────────────────────────────┬───────────────────────────────┬─────────────────────────┘
+         ▼                               ▼                               ▼
+   MongoDB 7 (Mongoose 8)        Yahoo Finance chart API          Groq chat completions API
+   holdings · targetallocations  <SYMBOL>.NS, no key needed       OpenAI-compatible, key server-side
+   · digests
 ```
 
----
-
-## 3. Component Breakdown & Responsibilities
-
-### 3.1 Frontend Web Application
-* **Role:** Single Page Application (SPA) serving as the user interface.
-* **Responsibilities:**
-  * Holdings Entry Form: Input stock symbol, quantity, average buy price.
-  * Target Allocation Form: Input target percentages for sectors/categories.
-  * Portfolio Dashboard: Visual display of total valuation, gain/loss, holdings weights, sector breakdown, concentration risk alerts, target drift table, and plain-language AI explanation.
-* **Hosting:** Static website hosted on AWS S3 / AWS Amplify Hosting.
-
-### 3.2 API Gateway Layer
-* **Role:** Secure HTTP API entry point for frontend client requests.
-* **Responsibilities:**
-  * Route requests to corresponding Lambda handlers (`POST /holdings`, `GET /holdings`, `DELETE /holdings/{stockSymbol}`, `POST /targets`, `GET /targets`, `GET /analysis`).
-  * Enable CORS support for frontend origin.
-  * Input format validation and error mapping.
-
-### 3.3 Lambda Functions Layer
-* **Holdings Handler (`save-holdings`, `get-holdings`, `delete-holding`):** Executes CRUD operations against DynamoDB `Holdings` table.
-* **Target Allocation Handler (`save-targets`, `get-targets`):** Executes CRUD operations against DynamoDB `TargetAllocation` table.
-* **Analysis Handler (`get-analysis`):** Invoked synchronously by `GET /analysis` request; triggers the centralized analysis engine and returns structured JSON output.
-* **Scheduled Analyzer Handler (`scheduled-analyzer`):** Invoked asynchronously by AWS EventBridge weekly rule; executes the centralized analysis engine and dispatches digests via SNS/SES.
-
-### 3.4 Centralized Portfolio Analysis Engine (`computeAnalysis`)
-* **Role:** Core business logic module completely decoupled from AWS Lambda handler interfaces.
-* **Responsibilities:**
-  1. Retrieve holdings and target allocations for `userId`.
-  2. Query Market Data Service for current prices (or fallback cached price).
-  3. Calculate current value (`quantity * price`) and invested value (`quantity * avgBuyPrice`).
-  4. Compute individual holding weight percentages and overall portfolio gain/loss.
-  5. Compute aggregated sector breakdown.
-  6. Compute concentration risk (% in top 1 holding, top 3 holdings) and evaluate risk thresholds (`high` > 60%, `moderate` > 40%, `low` <= 40%).
-  7. Compute target drift (`actualSector% - targetSector%`).
-  8. Call LLM Explanation Service with computed portfolio facts.
-  9. Run defensive keyword check on LLM response and apply safe fallback if required.
-  10. Return compiled analysis payload.
-
-### 3.5 Market Data Service
-* **Role:** Isolated provider module responsible for fetching live/near-live stock prices.
-* **Responsibilities:**
-  * Fetch current stock prices for Indian equities (NSE/BSE).
-  * Catch provider failures gracefully and fallback to `lastKnownPrice` stored in DynamoDB `Holdings`.
-  * Update `lastKnownPrice` and `lastFetchedAt` timestamps in DynamoDB when live fetch succeeds.
-  * Annotate returned price data with a `isCached` boolean flag.
-
-### 3.6 LLM Explanation Service Layer
-* **Role:** Isolated provider module generating factual 2–4 sentence plain-language summaries.
-* **Responsibilities:**
-  * System Prompt Enforcement: Strict guardrails prohibiting buy/sell recommendations, investment advice, or invented statistics.
-  * Multi-provider Adapter: Uniform `LLMProvider` interface supporting **Google Gemini API** (`@google/genai` SDK for local development & testing) and **Amazon Bedrock** (`@aws-sdk/client-bedrock-runtime` using `ConverseCommand` for AWS production).
-  * Defensive Validation: Post-generation keyword check (`llmValidator.ts`) scanning for banned terms (`buy`, `sell`, `hold`, `recommend`, `should invest`, etc.) and enforcing 2–4 sentence bounds, substituting a deterministic fallback template (`llmFallback.ts`) if triggered.
-
-### 3.7 Notification Layer (SNS / SES)
-* **Role:** Dispatches periodic weekly digest summary to user via Email (SES) or SMS (SNS).
-
----
-
-## 4. AWS Services Inventory
-
-| AWS Service | Usage / Purpose | MVP Requirement |
+| Layer | Folder | Responsibility |
 |---|---|---|
-| **AWS API Gateway** | HTTP API routes for holdings, targets, and analysis | Required |
-| **AWS Lambda** | Serverless compute handlers and scheduled jobs | Required |
-| **AWS DynamoDB** | NoSQL database for `Holdings`, `TargetAllocation`, `Snapshots` | Required |
-| **Amazon Bedrock** | Serverless LLM inference for production plain-language explanation | Required (Prod) / Gemini (Dev) |
-| **Amazon EventBridge** | Cron rule to trigger scheduled weekly portfolio digest | Optional / Task 11 |
-| **Amazon SNS / SES** | Email / SMS delivery for scheduled digest | Optional / Task 11 |
-| **Amazon S3 / Amplify** | Static hosting for the frontend SPA | Required |
-| **AWS IAM** | Least-privilege roles for Lambdas to access DynamoDB, Bedrock, SNS | Required |
-| **AWS Budgets** | Cost threshold monitoring & alerting | Required |
+| Frontend | `frontend/src` | Holdings form, target form and dashboard. It never holds secrets and only calls `/api`. |
+| HTTP | `backend/src/app.ts`, `routes/`, `middleware/` | Routing, body parsing, CORS (dev only), a uniform error shape, and serving the SPA in production. |
+| Controllers | `backend/src/controllers` | Input validation and calls to repositories and the engine. They contain no math. |
+| Engine | `backend/src/engine/computeAnalysis.ts` | Pricing, totals, weights, sectors, concentration, drift and the summary. Used by both `/api/analysis` and the digest job. |
+| Services | `backend/src/services` | Yahoo prices (`marketDataService`) and the LLM pipeline (`llmPrompt`, `llm/groqAdapter`, `llmValidator`, `llmFallback`, `llmService`). |
+| Persistence | `backend/src/models`, `repositories`, `db/mongo.ts` | Mongoose schemas with unique indexes. The repositories implement `IHoldingsRepository`, `ITargetsRepository` and `IDigestRepository`. |
+| Jobs | `backend/src/jobs` | The weekly digest, run by node-cron. |
+| Composition root | `backend/src/server.ts` | The only place concrete implementations are created and wired together (dependency injection). |
 
----
+## 3. Request flow: `GET /api/analysis`
 
-## 5. Specification Mandates vs. Proposed Implementation Decisions
+1. React calls `api.getAnalysis()`, which sends `fetch('/api/analysis')`.
+2. In dev, Vite proxies the request to `:4000`. In production, the request is already same-origin.
+3. The Express router calls `analysisController.get`.
+4. `computeAnalysis(userId, holdingsRepo, targetsRepo, priceFetcher, llmService)` runs:
+   1. It reads holdings and targets from Mongo in parallel.
+   2. It prices each holding with at most 6 concurrent requests. Each holding resolves as follows, and this step **never throws**:
+      - **live Yahoo price:** the cache is written back with `updateOne`, without upsert
+      - **otherwise the cached `lastKnownPrice`:** marked `isPriceCached`
+      - **otherwise unavailable:** marked `isPriceUnavailable` and left out of the totals
+   3. It computes value, invested, gain/loss, weights and the sector breakdown.
+   4. It computes concentration: top-1 and top-3 weights. Top-3 above 60% is **high**, above 40% is **moderate**, otherwise **low**.
+   5. It computes drift for each target category: actual % − target %.
+   6. It calls `llmService.explain(analysis)`, which runs this pipeline:
+      1. `buildLLMPrompt` uses computed numbers only, never raw holdings.
+      2. `GroqAdapter.generateText` makes the model call.
+      3. `validateLLMOutput` rejects banned advisory terms and anything outside 2–4 sentences.
+      4. If the provider fails or the output is rejected, `generateFallbackSummary` produces the text.
+5. The response is the analysis JSON plus `aiSummarySource: 'llm' | 'fallback'` and `unpricedSymbols`.
 
-### Explicitly Mandated by `portfolio-tracker-spec.md`
-1. Single-user MVP model with explicit schema keys (`userId`, `stockSymbol`, `category`).
-2. DynamoDB tables: `Holdings`, `TargetAllocation`, optional `Snapshots`.
-3. Centralized portfolio analysis logic used by both API Gateway and EventBridge scheduled paths.
-4. Static sector lookup table mapping stock symbols to sectors (~50 Indian equities).
-5. External price fetching with fallback to cached `lastKnownPrice` and `lastFetchedAt` timestamps in DynamoDB.
-6. Strict LLM prompt constraints (descriptive only, no investment advice, 2–4 sentences, strict banned term verification).
-7. Bedrock in production with Gemini support during local development.
+## 4. Failure behaviour
 
-### Proposed Implementation Decisions
-1. **Tech Stack:** Node.js 20.x runtime with TypeScript for backend Lambdas; React + Vite + TypeScript with Tailwind CSS for frontend.
-2. **Architecture Pattern:** Clean / Hexagonal Layered Architecture separating HTTP Handlers (`handlers/`), Domain Logic (`engine/`), Data Access Repositories (`db/`), and External Services (`services/`).
-3. **IaC / Deployment Tooling:** AWS SAM (Serverless Application Model) for infrastructure definition, local invocation, and deployment.
-4. **Local Development Setup:** Local mock price provider and Gemini LLM provider fallback using `.env` variables (`LLM_PROVIDER=gemini|bedrock`, `PRICE_PROVIDER=yahoo|mock`).
+| Failure | Behaviour |
+|---|---|
+| Yahoo down or slow | Cached prices are used, with an amber "Cached" badge. A holding with no cache is flagged and excluded, and the request still returns 200. |
+| Unknown ticker on save | 400 `UNKNOWN_SYMBOL`. Yahoo returns 404, which is different from the provider being down. |
+| Yahoo down on save | The holding is saved with `warnings[]` and priced later. |
+| Groq down, bad key, timeout or malformed reply | The rule-based summary is used, with `aiSummarySource: 'fallback'`. The key is never logged. |
+| Model output contains advice or has the wrong length | Same fallback. Unvalidated text is never shown. |
+| MongoDB disconnected | `GET /api/health` returns 503 `degraded`. |
+| Digest run fails | The error is logged. The API is unaffected and the next run retries. |
+
+## 5. Configuration
+
+All configuration is in environment variables, read once by `backend/src/config/env.ts`. See `backend/.env.example` and `frontend/.env.example`. Secrets, meaning only `GROQ_API_KEY`, exist **only** on the server.
+
+## 6. Deployment shape
+
+There is one Node web service plus one MongoDB database. `npm run build` compiles the backend and builds the frontend. `NODE_ENV=production npm start` then serves `/api` and the React app from the same origin, with no CORS. See [DEPLOY.md](DEPLOY.md) for MongoDB Atlas and Render.
