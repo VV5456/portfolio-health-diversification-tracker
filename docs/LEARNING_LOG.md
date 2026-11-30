@@ -1096,3 +1096,58 @@ The rule from now on is **a real end-to-end test after every phase**: the browse
 
 **Interview angle:**
 - *"How do you keep tenants' data separate?"* The user id comes only from the verified session, never from the URL, body or LLM tool arguments. Every repository query is keyed by it, backed by `{userId, …}` unique indexes. Auth is applied router-wide so new routes are protected by default. Isolation tests have two users attack each other's data, including a prompt-injected tool call, and I mutation-checked that the tests fail without the auth middleware.
+
+---
+
+## 32. feat(auth): email verification and password reset, sent with Resend (phase D)
+
+**What changed:**
+- `services/email/emailService.ts` is one small `EmailService` interface with two implementations:
+  - **`ResendEmailService`**: a plain `fetch` POST to `https://api.resend.com/emails` with a Bearer key, a 10 s timeout, and errors that carry Resend's reason but never the key.
+  - **`ConsoleEmailService`**: for development. It prints the email and its link in the server log.
+- `createEmailService()` and `resolveAppBaseUrl()` **fail fast in production** without `RESEND_API_KEY`, `EMAIL_FROM` and an `https://` `APP_BASE_URL`.
+- `services/email/templates.ts`: verification and reset emails as text plus simple HTML. The link is HTML-escaped.
+- `services/auth/oneTimeToken.ts`: 32 random bytes (43 base64url characters). Only the SHA-256 is stored. Verification links last 24 h, reset links 1 h, and each kind of email is limited to one a minute per account.
+- `userRepository`: `consumeEmailVerifyToken` and `consumePasswordResetToken` are **single atomic `findOneAndUpdate`s**, so "check the token and use it" happen together. A reset also `$inc`s `tokenVersion` and marks the email verified.
+- New endpoints:
+  - `POST /api/auth/verify-email`
+  - `/resend-verification` (needs a session)
+  - `/forgot-password` (always the same 200; the email is sent in the background)
+  - `/reset-password` (signs out every other session and logs in this browser)
+- Sign-up now sends the verification email. It still succeeds if the email fails.
+- **Bug found by the E2E:** the shared rate limiter said "Too many **chat messages**" on the login and sign-up routes. The text was hard-coded since phase B, and the tests only checked the 429 status. The limiter now takes a `what` option, and a test asserts the auth message.
+- New env vars: `RESEND_API_KEY`, `EMAIL_FROM`, `APP_BASE_URL` (in `.env.example`).
+
+**Why:** Public users need to prove they own their email address, so the shared AI quota can't be burned by throwaway sign-ups (phase E). They also need a way back in when they forget their password.
+
+**E2E results** (production build served by Express, real MongoDB, console email service, links pointing at `http://localhost:4000`):
+
+| # | Check | Result |
+|---|---|---|
+| 1 | `npm test`, build | ✅ 326/326 (296 + 30 new). Mutation-checked by breaking three things in turn: no `tokenVersion` bump on reset, no expiry check, no email cooldown. Each was caught by exactly the test meant for it. |
+| 2 | Production fail-fast | ✅ `NODE_ENV=production` without Resend gives "RESEND_API_KEY must be set". An `http://` `APP_BASE_URL` gives "must be … https://". Both stop **before** connecting to the database. |
+| 3 | Sign-up in Chrome | ✅ 201, `emailVerified: false`, and the email with its link appears in the server log. Resend straight away gives 429 (cooldown). |
+| 4 | **Opened the emailed link in Chrome** | ✅ The SPA is served for `/verify-email?token=…` with `Referrer-Policy: no-referrer`. POSTing the token from the page gives 200 and `/me` shows verified. **Reusing the link** gives 400 `INVALID_TOKEN`. Resend now says `alreadyVerified`. |
+| 5 | Forgot password | ✅ Identical 200 body for a real and an unknown email, with similar times (4–12 ms). **Exactly one** email, to the real account, even after repeated requests. |
+| 6 | **Reset from the emailed link** | ✅ A second "device" (curl) was logged in first. In Chrome, a weak password was rejected **without using up the link**, then the strong one was accepted and the browser was logged in. The **phone session then got 401**, the old password 401, and the new password 200. Reusing the link gives 400. |
+| 7 | Rate-limit message (after the fix) | ✅ "Too many account requests (sign-in, sign-up, password and email links). Please wait 52 seconds…" |
+| 8 | Cleanup | ✅ The test account was deleted. `default-user` data is unchanged (4 holdings, 5 targets, 2 digests). |
+
+**Not tested yet:**
+- **Real delivery through Resend.** That needs your Resend API key, and a verified domain for addresses other than your own. The HTTP client is unit-tested against Resend's documented API, including its 403 "domain is not verified" error.
+- **The verify and reset pages.** They're built in phase G. Here the page's own `fetch` did what those pages will do.
+
+**Concepts:**
+- **Store token hashes, not tokens.** It's the same idea as passwords. If the database leaks, the attacker can't use pending links. A fast SHA-256 is fine because the token has 256 random bits, so it can't be guessed. Passwords are low-entropy, which is why they need slow bcrypt.
+- **Atomic check-and-use.** "Find the token, then update the user" as two steps lets two concurrent clicks both succeed (TOCTOU, time-of-check to time-of-use). A single `findOneAndUpdate` with the condition in the filter makes the database do both at once.
+- **Account enumeration.** `forgot-password` must not reveal whether an email has an account, neither in the **body** (always the same message) nor in the **timing** (the email is sent in the background, so a real account doesn't make the response slower).
+- **A reset must revoke sessions.** If someone stole your session, resetting your password should kick them out. Bumping `tokenVersion` does that.
+- **Fail fast on missing production config.** A production server without email would let users sign up and then never verify, which is a silent, confusing failure. Crashing at boot with a clear message is better.
+- **Assert on messages too, not just status codes.** The "chat messages" text slipped through because every test checked only `429`.
+
+**How to verify:**
+- `cd backend && npx vitest run tests/api/authEmail.api.test.ts tests/services/emailService.test.ts` gives 30 passed.
+- Live without Resend: start the API, sign up, copy the `verify-email?token=` link from the server log, then `curl -X POST localhost:4000/api/auth/verify-email -H "Content-Type: application/json" -d '{"token":"<token>"}'`.
+
+**Interview angle:**
+- *"How do your password reset links work?"* A random 256-bit token is emailed, and only its SHA-256 is stored. It lasts an hour and works once, consumed in one atomic update that also changes the password and bumps a session version, so every existing session is logged out. The forgot-password response is identical and equally fast whether or not the account exists, and emails are rate-limited per account and per IP.

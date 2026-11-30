@@ -7,6 +7,8 @@ export interface RateLimitOptions {
   windowMs?: number;
   /** Injected in tests. */
   now?: () => number;
+  /** What is being limited, for the error message ("Too many chat messages…"). */
+  what?: string;
 }
 
 /**
@@ -15,7 +17,7 @@ export interface RateLimitOptions {
  * Protects the Groq free-tier quota from one user (or a script) spamming /api/chat.
  * In-memory is fine for a single instance; several instances would need a shared store (Redis).
  */
-export function createRateLimiter({ limit, windowMs = 60_000, now = Date.now }: RateLimitOptions): RequestHandler {
+export function createRateLimiter({ limit, windowMs = 60_000, now = Date.now, what = 'requests' }: RateLimitOptions): RequestHandler {
   const hits = new Map<string, { count: number; windowStart: number }>();
 
   return (req, res, next) => {
@@ -37,7 +39,7 @@ export function createRateLimiter({ limit, windowMs = 60_000, now = Date.now }: 
       const retryAfterSec = Math.max(1, Math.ceil((entry.windowStart + windowMs - t) / 1000));
       res.setHeader('Retry-After', String(retryAfterSec));
       return next(
-        new ApiError(429, 'RATE_LIMITED', `Too many chat messages. Please wait ${retryAfterSec} seconds and try again.`)
+        new ApiError(429, 'RATE_LIMITED', `Too many ${what}. Please wait ${retryAfterSec} seconds and try again.`)
       );
     }
     next();

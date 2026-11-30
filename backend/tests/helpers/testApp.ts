@@ -9,6 +9,7 @@ import { MarketDataService, MarketDataError, MarketPriceResult, SymbolLookup } f
 import { LLMService } from '../../src/services/llmService.js';
 import { ChatCompletion, ChatProvider, ChatTurn, LLMProvider, ToolDefinition } from '../../src/services/llm/llmProvider.js';
 import { ChatService } from '../../src/services/chat/chatService.js';
+import { EmailMessage, EmailSendError, EmailService } from '../../src/services/email/emailService.js';
 
 /** A plain user id for tests that call jobs/repositories directly (no HTTP, no session). */
 export const TEST_USER = 'test-user';
@@ -88,7 +89,27 @@ export class FakeChatModel implements ChatProvider {
   }
 }
 
-/** Real Express app + real Mongo repositories (in-memory DB); only Yahoo and Groq are faked. */
+/** Stand-in for Resend: records every email instead of sending it (or fails on demand). */
+export class RecordingEmailService implements EmailService {
+  readonly name = 'recording';
+  sent: EmailMessage[] = [];
+  fail = false;
+
+  async send(message: EmailMessage): Promise<void> {
+    if (this.fail) throw new EmailSendError('Resend HTTP 503: simulated outage', 503);
+    this.sent.push(message);
+  }
+
+  /** The token from the newest email to `to` whose link goes to `path` (e.g. '/verify-email'). */
+  lastToken(to: string, path: '/verify-email' | '/reset-password'): string | undefined {
+    const mail = [...this.sent].reverse().find((m) => m.to === to && m.text.includes(path));
+    return mail?.text.match(/[?&]token=([A-Za-z0-9_-]+)/)?.[1];
+  }
+}
+
+export const TEST_APP_BASE_URL = 'https://app.example.test';
+
+/** Real Express app + real Mongo repositories (in-memory DB); only Yahoo, Groq and email are faked. */
 export const TEST_JWT_SECRET = 'test-secret-that-is-at-least-32-characters-long';
 
 export function buildTestApp(
@@ -106,6 +127,9 @@ export function buildTestApp(
   const targetsRepo = new TargetsRepository();
   const digestRepo = new DigestRepository();
   const userRepo = new UserRepository();
+  const email = new RecordingEmailService();
+  // A clock tests can move forward (token expiry, email cooldowns).
+  const clock = { offsetMs: 0, advance(ms: number) { this.offsetMs += ms; } };
   const llmService = new LLMService(llm);
   const chatService = new ChatService({
     provider: chatModel,
@@ -127,7 +151,10 @@ export function buildTestApp(
     // Low bcrypt cost keeps tests fast (production uses 12).
     bcryptRounds: 4,
     authRateLimitPerMin: options.authRateLimitPerMin ?? 1000,
+    emailService: email,
+    appBaseUrl: TEST_APP_BASE_URL,
+    now: () => Date.now() + clock.offsetMs,
     isDbReady: options.isDbReady
   }, { trustProxy: options.trustProxy });
-  return { app, marketData, llm, llmService, chatModel, chatService, holdingsRepo, targetsRepo, digestRepo, userRepo };
+  return { app, marketData, llm, llmService, chatModel, chatService, holdingsRepo, targetsRepo, digestRepo, userRepo, email, clock };
 }

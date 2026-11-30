@@ -9,6 +9,7 @@ import { createRequireAuth } from '../middleware/auth.js';
 import { createAuthRouter } from './auth.js';
 import { IUserRepository } from '../repositories/userRepository.js';
 import { SessionConfig } from '../services/auth/session.js';
+import { EmailService } from '../services/email/emailService.js';
 
 export type ApiDeps = HoldingsControllerDeps &
   AnalysisControllerDeps &
@@ -22,6 +23,10 @@ export type ApiDeps = HoldingsControllerDeps &
     session: SessionConfig;
     bcryptRounds: number;
     authRateLimitPerMin?: number;
+    emailService: EmailService;
+    appBaseUrl: string;
+    /** Injected in tests to move time forward (token expiry, email cooldowns). */
+    now?: () => number;
   };
 
 /**
@@ -63,7 +68,7 @@ export function createApiRouter(deps: ApiDeps): Router {
 
   router.get('/analysis', analysis.get);
   router.get('/digests', digests.list);
-  router.post('/chat', createRateLimiter({ limit: deps.chatRateLimitPerMin ?? 20 }), chat.send);
+  router.post('/chat', createRateLimiter({ limit: deps.chatRateLimitPerMin ?? 20, what: 'chat messages' }), chat.send);
 
   return router;
 }

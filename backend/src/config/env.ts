@@ -48,6 +48,12 @@ export interface AppConfig {
   bcryptRounds: number;
   /** Sign-up/login attempts per client IP per minute. */
   authRateLimitPerMin: number;
+  /** Resend (https://resend.com) API key. Unset in development = emails printed to the console. */
+  resendApiKey: string;
+  /** Sender, e.g. "PortfolioIQ <no-reply@yourdomain.com>" (domain verified in Resend). */
+  emailFrom: string;
+  /** Public URL of the app, used in email links (https in production). */
+  appBaseUrl: string;
   marketDataBaseUrl?: string;
   enableDigestCron: boolean;
   digestCron: string;
@@ -80,6 +86,9 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     sessionTtlDays: int(env.SESSION_TTL_DAYS, 7),
     bcryptRounds: int(env.BCRYPT_ROUNDS, 12),
     authRateLimitPerMin: int(env.AUTH_RATE_LIMIT_PER_MIN, 10),
+    resendApiKey: env.RESEND_API_KEY || '',
+    emailFrom: env.EMAIL_FROM || '',
+    appBaseUrl: env.APP_BASE_URL || '',
     marketDataBaseUrl: env.MARKET_DATA_BASE_URL || undefined,
     enableDigestCron: bool(env.ENABLE_DIGEST_CRON, true),
     // Every Monday at 09:00 (in digestTimezone)

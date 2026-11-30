@@ -212,11 +212,23 @@ interface PublicUser { id: string; email: string; emailVerified: boolean; create
 | POST | `/api/auth/logout` | none | n/a | `200`, cookie cleared | n/a |
 | POST | `/api/auth/logout-all` | session | n/a | `200`, **every** session on every device invalidated | 401 |
 | GET | `/api/auth/me` | session | n/a | `200 { user }` | 401 `UNAUTHENTICATED` |
+| POST | `/api/auth/verify-email` | none | `{ token }` | `200 { user }` with `emailVerified: true` | 400 `INVALID_TOKEN` (unknown, used, expired or malformed), 429 |
+| POST | `/api/auth/resend-verification` | session | n/a | `200 { status }`, or `200 { status, alreadyVerified: true }` | 401, 429 `RATE_LIMITED` (one email a minute), 503 `EMAIL_UNAVAILABLE` |
+| POST | `/api/auth/forgot-password` | none | `{ email }` | **always** `200 { status, message }`, whether or not the account exists | 400 `INVALID_INPUT` (not an email address), 429 |
+| POST | `/api/auth/reset-password` | none | `{ token, password }` | `200 { user }` and a **new** session cookie | 400 `INVALID_INPUT` (weak password; the link is *not* used up), 400 `INVALID_TOKEN`, 429 |
 
 **Rules:**
 - Emails are stored lower-cased, so they're unique case-insensitively.
 - Passwords are hashed with bcrypt at cost 12 and never returned.
 - Sign-up and login are limited to 10 attempts per minute per IP (`AUTH_RATE_LIMIT_PER_MIN`).
 - A session stops working immediately if the account is deleted, or if its `tokenVersion` changes (log out everywhere, or password reset).
+
+**Email links** (sent with Resend, or printed to the server log in development):
+- Sign-up sends a verification link `APP_BASE_URL/verify-email?token=…`, valid **24 hours**. `forgot-password` sends `APP_BASE_URL/reset-password?token=…`, valid **1 hour**. The frontend page reads the token and POSTs it to the endpoint above.
+- Tokens are 32 random bytes (43 base64url characters). Only their **SHA-256** is stored. Each works **once**, and a newer link replaces the older one.
+- At most **one email of each kind per account per minute**. For `forgot-password` the extra requests still get the same generic 200.
+- A successful reset sets the new password, marks the email verified, **signs out every existing session**, and logs in the browser that used the link.
+- Sign-up succeeds even if the verification email can't be sent; the user can use `resend-verification`.
+- These endpoints share the auth rate limit (10 per minute per IP).
 
 > Data routes (`/holdings`, `/targets`, `/analysis`, `/digests`, `/chat`) become per-user and require a session in the next step.

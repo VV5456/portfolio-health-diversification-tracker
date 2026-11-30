@@ -137,6 +137,8 @@ describe('Auth API (/api/auth)', () => {
     }
     const res = await request(limited.app).post('/api/auth/login').send({ email: 'x@y.co', password: 'guess-4' });
     expect(res.status).toBe(429);
+    expect(res.body.error.message).toMatch(/^Too many account requests/);
+    expect(res.body.error.message).not.toMatch(/chat/i);
   });
 
   it('sends security headers (helmet)', async () => {
