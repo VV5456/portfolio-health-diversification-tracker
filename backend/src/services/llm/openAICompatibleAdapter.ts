@@ -20,6 +20,12 @@ export interface OpenAICompatibleOptions {
   maxCompletionTokens?: number;
   /** Provider/model-specific request fields (e.g. reasoning settings). */
   extraBody?: Record<string, unknown>;
+  /**
+   * Send non-standard tool-call fields back to the provider (Gemini requires its
+   * thought_signature). Off by default: other providers may reject unknown fields, which
+   * matters when failover moves a conversation from one provider to another.
+   */
+  echoToolCallExtras?: boolean;
   /** Injected in tests; defaults to the global fetch (Node 20+). */
   fetchImpl?: typeof fetch;
 }
@@ -49,6 +55,7 @@ export class OpenAICompatibleAdapter implements LLMProvider, ChatProvider {
   private readonly timeoutMs: number;
   private readonly maxCompletionTokens: number;
   private readonly extraBody: Record<string, unknown>;
+  private readonly echoToolCallExtras: boolean;
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: OpenAICompatibleOptions) {
@@ -59,6 +66,7 @@ export class OpenAICompatibleAdapter implements LLMProvider, ChatProvider {
     this.timeoutMs = options.timeoutMs ?? 15000;
     this.maxCompletionTokens = options.maxCompletionTokens ?? 1024;
     this.extraBody = options.extraBody ?? {};
+    this.echoToolCallExtras = options.echoToolCallExtras ?? false;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -98,6 +106,7 @@ export class OpenAICompatibleAdapter implements LLMProvider, ChatProvider {
           ...(m.toolCalls?.length
             ? {
                 tool_calls: m.toolCalls.map((c) => ({
+                  ...(this.echoToolCallExtras && c.providerExtras ? c.providerExtras : {}),
                   id: c.id,
                   type: 'function',
                   function: { name: c.name, arguments: c.arguments }
@@ -142,11 +151,16 @@ export class OpenAICompatibleAdapter implements LLMProvider, ChatProvider {
     const toolCalls: ToolCall[] = Array.isArray(message.tool_calls)
       ? message.tool_calls
           .filter((c: any) => c?.function?.name)
-          .map((c: any, i: number) => ({
-            id: String(c.id ?? `call_${i}`),
-            name: String(c.function.name),
-            arguments: typeof c.function.arguments === 'string' ? c.function.arguments : JSON.stringify(c.function.arguments ?? {})
-          }))
+          .map((c: any, i: number) => {
+            // Keep any non-standard fields (e.g. Gemini's extra_content.google.thought_signature).
+            const { id, type: _type, function: fn, ...extras } = c;
+            return {
+              id: String(id ?? `call_${i}`),
+              name: String(fn.name),
+              arguments: typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments ?? {}),
+              ...(Object.keys(extras).length ? { providerExtras: extras } : {})
+            };
+          })
       : [];
     const content = typeof message.content === 'string' ? stripThinking(message.content) : null;
 

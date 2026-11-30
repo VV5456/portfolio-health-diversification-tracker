@@ -1,6 +1,9 @@
 import { ChatCompletion, ChatProvider, ChatTurn, LLMProvider, ToolDefinition } from './llmProvider.js';
 import { LLMProviderError } from './openAICompatibleAdapter.js';
 
+/** How long to skip a provider whose API key was rejected (401/403). */
+export const AUTH_FAILURE_COOLDOWN_MS = 5 * 60_000;
+
 /** A provider that can both summarise and chat, with a label for logs. */
 export interface NamedProvider extends LLMProvider, ChatProvider {
   readonly label: string;
@@ -70,6 +73,9 @@ export class FailoverProvider implements LLMProvider, ChatProvider {
         if (err.code === 'RATE_LIMITED') {
           const ms = err.retryAfterSec !== undefined ? err.retryAfterSec * 1000 : this.defaultCooldownMs;
           this.cooldownUntil.set(provider, this.now() + ms);
+        } else if (err.status === 401 || err.status === 403) {
+          // A rejected key won't fix itself in seconds: stop paying a round trip for it on every call.
+          this.cooldownUntil.set(provider, this.now() + AUTH_FAILURE_COOLDOWN_MS);
         }
         const next = available[i + 1];
         this.log(`[llm] ${provider.label} failed (${err.code})${next ? `; trying ${next.label}` : ''}`);

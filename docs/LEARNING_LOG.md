@@ -915,3 +915,44 @@ Every live what-if called the scenario tool **twice**, and one attempt failed wi
 
 **Interview angle:**
 - *"What happens if your LLM provider goes down?"* Every call goes through a failover chain across models and vendors, and rate-limited providers cool down. If *everything* fails, the existing rule-based fallback still produces a summary, so the AI is never a single point of failure.
+
+---
+
+## 28. fix(llm): make the Gemini fallback actually work (current model, thought signatures, key cooldown)
+
+**What the live probe found (with a real `GEMINI_API_KEY`):**
+1. **The default model no longer exists for new users.** `gemini-2.5-flash` returned *404 "no longer available to new users"*. Without the probe, the fallback would have failed exactly when it was needed.
+2. **Model choice by measurement.** The same three what-if prompts went to each candidate:
+
+   | Model | Latency | Tool arguments |
+   |---|---|---|
+   | `gemini-3.8-flash` | **100 s**, then 503 "high demand" | clean (when it answered) |
+   | `gemini-3.5-flash` | 3.5–26 s | clean |
+   | **`gemini-3.5-flash-lite`** | **~1 s** | clean; checks symbols first with parallel `lookup_stock` calls |
+
+   The new default is **`gemini-3.5-flash-lite`**. A fallback only runs when the primary is already struggling, so its speed matters most.
+3. **Chat broke on the second step.** With Groq disabled, Gemini's *first* reply (a tool call) worked, but sending the tool result back failed:
+   > *Function call is missing a thought_signature … This is required for tools to work correctly.*
+
+   Gemini attaches an opaque `extra_content.google.thought_signature` to each tool call and requires it back unchanged. The adapter only kept the standard OpenAI fields.
+
+**Fixes:**
+- **Tool-call extras.** `ToolCall.providerExtras` keeps any non-standard fields from the response. `OpenAICompatibleAdapter` echoes them back **only if** `echoToolCallExtras` is set. The Gemini preset sets it, and Groq doesn't, so if failover moves a conversation from Gemini to Groq mid-turn, Groq never receives fields it might reject. Tests pin both directions.
+- **Auth cooldown.** A provider whose key is rejected (401/403) is skipped for 5 minutes. Before this, every call paid a wasted round trip to the broken provider.
+
+**Verified live with Groq disabled** (`GROQ_API_KEY=gsk_invalid…`):
+- **Dashboard summary:** Groq failed and **Gemini answered** (`aiSummarySource: llm`).
+- **"What if I add 20 SUNPHARMA?":** `lookup_stock`, then `analyze_portfolio_scenario`, both on Gemini, and the scenario card showed Pharmaceuticals at 19.94%.
+- **"Should I sell TCS?":** declined, with the facts. The guardrail works the same on a different vendor.
+
+**Concepts:**
+- **"OpenAI-compatible" is a spectrum.** The request and response shapes match, but providers add their own requirements: Gemini's thought signatures, Groq's `reasoning_format`, error bodies wrapped in an array. An adapter must preserve what it doesn't understand, and send it only where it belongs.
+- **Opaque tokens.** A thought signature is like a session cookie for the model's reasoning. You don't read it, you hand it back. Dropping fields you don't understand is a classic integration bug.
+- **Test the failure path for real.** Unit tests used fake providers, so this bug only appeared when the real fallback ran with the real primary disabled. A failover path you have never exercised is a failover path that doesn't work.
+
+**How to verify:**
+- `cd backend && npx vitest run tests/services/failoverProvider.test.ts` gives 27 passed. The full suite is **257**.
+- Start the server with an invalid `GROQ_API_KEY`. The log shows `served by fallback Gemini/gemini-3.5-flash-lite`.
+
+**Interview angle:**
+- *"How do you know your fallback works?"* I ran drills with the primary deliberately broken. That's how I found a retired default model and a protocol detail (thought signatures) that only show up in a real multi-step tool conversation.

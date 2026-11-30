@@ -18,7 +18,7 @@ export interface ChainOptions {
 }
 
 /**
- * Parses "groq:qwen/qwen3.8-27b,gemini:gemini-2.5-flash" into a FailoverProvider.
+ * Parses "groq:qwen/qwen3.8-27b,gemini:gemini-3.5-flash-lite" into a FailoverProvider.
  * Entries whose provider has no API key are skipped (with a warning) instead of failing at runtime.
  */
 export function buildProviderChain(spec: string, keys: ProviderKeys, options: ChainOptions = {}): FailoverProvider {

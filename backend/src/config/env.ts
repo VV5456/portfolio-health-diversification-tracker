@@ -50,7 +50,7 @@ export interface AppConfig {
 export function getConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const groqModel = env.GROQ_MODEL || 'qwen/qwen3.8-27b';
   const groqChatModel = env.GROQ_CHAT_MODEL || 'openai/gpt-oss-120b';
-  const geminiModel = env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const geminiModel = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   return {
     nodeEnv: env.NODE_ENV || 'development',
     port: int(env.PORT, 4000),

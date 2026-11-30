@@ -10,6 +10,12 @@ export interface ToolCall {
   name: string;
   /** Raw JSON string produced by the model; parse defensively. */
   arguments: string;
+  /**
+   * Opaque provider-specific fields on the tool call (e.g. Gemini's
+   * `extra_content.google.thought_signature`), which some providers require to be sent back
+   * unchanged with the tool result.
+   */
+  providerExtras?: Record<string, unknown>;
 }
 
 export type ChatTurn =

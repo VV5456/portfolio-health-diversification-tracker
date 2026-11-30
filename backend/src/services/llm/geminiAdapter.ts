@@ -18,10 +18,12 @@ export class GeminiAdapter extends OpenAICompatibleAdapter {
       name: 'Gemini',
       baseUrl: GEMINI_OPENAI_BASE_URL,
       apiKey: options.apiKey,
-      model: options.model || 'gemini-2.5-flash',
+      model: options.model || 'gemini-3.5-flash-lite',
       timeoutMs: options.timeoutMs,
       maxCompletionTokens: options.maxCompletionTokens,
       extraBody: options.extraBody,
+      // Gemini rejects follow-up tool messages unless each call's thought_signature is echoed back.
+      echoToolCallExtras: true,
       fetchImpl: options.fetchImpl
     });
   }

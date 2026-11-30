@@ -74,6 +74,18 @@ describe('FailoverProvider', () => {
     expect(await chain.generateText('s', 'u')).toBe('a again');
   });
 
+  it('skips a provider with a rejected key (401/403) for 5 minutes', async () => {
+    const a = new FakeProvider('Groq/a', [new LLMProviderError('HTTP 401', 'HTTP_ERROR', 401), 'a fixed']);
+    const b = new FakeProvider('Gemini/b', ['b1', 'b2', 'b3']);
+    const chain = make([a, b]);
+    expect(await chain.generateText('s', 'u')).toBe('b1');
+    clock += 60_000;
+    expect(await chain.generateText('s', 'u')).toBe('b2');
+    expect(a.calls).toBe(1); // not retried while cooling down
+    clock += 5 * 60_000;
+    expect(await chain.generateText('s', 'u')).toBe('a fixed');
+  });
+
   it('when every provider is cooling down, reports the shortest wait', async () => {
     const chain = make([new FakeProvider('a', [rateLimited(40)]), new FakeProvider('b', [rateLimited(12)])]);
     await expect(chain.generateText('s', 'u')).rejects.toMatchObject({ code: 'RATE_LIMITED' });
@@ -108,11 +120,11 @@ describe('OpenAICompatibleAdapter presets', () => {
 
   it('Gemini posts to its OpenAI-compatible endpoint with a bearer key', async () => {
     const fetchImpl = okFetch();
-    await new GeminiAdapter({ apiKey: 'AIza-test', model: 'gemini-2.5-flash', fetchImpl }).generateText('s', 'u');
+    await new GeminiAdapter({ apiKey: 'AIza-test', model: 'gemini-3.5-flash-lite', fetchImpl }).generateText('s', 'u');
     const [url, init] = (fetchImpl as any).mock.calls[0];
     expect(url).toBe(`${GEMINI_OPENAI_BASE_URL}/chat/completions`);
     expect(init.headers.Authorization).toBe('Bearer AIza-test');
-    expect(JSON.parse(init.body)).toMatchObject({ model: 'gemini-2.5-flash' });
+    expect(JSON.parse(init.body)).toMatchObject({ model: 'gemini-3.5-flash-lite' });
   });
 
   it('names the provider in errors, never the key', async () => {
@@ -138,15 +150,15 @@ describe('buildProviderChain', () => {
   const quiet = { log: () => {} };
 
   it('builds providers in order', () => {
-    const chain = buildProviderChain('groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b ,gemini:gemini-2.5-flash', {
+    const chain = buildProviderChain('groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b ,gemini:gemini-3.5-flash-lite', {
       groq: 'g', gemini: 'm'
     }, quiet);
-    expect(chain.labels).toEqual(['Groq/openai/gpt-oss-120b', 'Groq/openai/gpt-oss-20b', 'Gemini/gemini-2.5-flash']);
+    expect(chain.labels).toEqual(['Groq/openai/gpt-oss-120b', 'Groq/openai/gpt-oss-20b', 'Gemini/gemini-3.5-flash-lite']);
   });
 
   it('skips providers without a key, with a warning', () => {
     const logs: string[] = [];
-    const chain = buildProviderChain('groq:qwen/qwen3.8-27b,gemini:gemini-2.5-flash', { groq: 'g' }, { log: (m) => logs.push(m) });
+    const chain = buildProviderChain('groq:qwen/qwen3.8-27b,gemini:gemini-3.5-flash-lite', { groq: 'g' }, { log: (m) => logs.push(m) });
     expect(chain.labels).toEqual(['Groq/qwen/qwen3.8-27b']);
     expect(logs[0]).toContain('GEMINI_API_KEY is not set');
   });
@@ -174,5 +186,55 @@ describe('buildProviderChain', () => {
   it('GroqAdapter keeps its per-model reasoning settings', () => {
     expect(new GroqAdapter({ apiKey: 'k', model: 'qwen/qwen3.8-27b' }).buildRequestBody('s', 'u')).toMatchObject({ reasoning_format: 'hidden' });
     expect(new GroqAdapter({ apiKey: 'k', model: 'openai/gpt-oss-120b' }).buildRequestBody('s', 'u')).toMatchObject({ reasoning_effort: 'low' });
+  });
+});
+
+describe('provider-specific tool-call fields (Gemini thought_signature)', () => {
+  const signature = { extra_content: { google: { thought_signature: 'sig-abc' } } };
+  const geminiReply = {
+    choices: [
+      {
+        message: {
+          content: null,
+          tool_calls: [{ id: 'g1', type: 'function', function: { name: 'lookup_stock', arguments: '{"symbol":"INFY"}' }, ...signature }]
+        }
+      }
+    ]
+  };
+  const respond = (body: unknown) =>
+    vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch;
+
+  it('keeps unknown tool-call fields from the response', async () => {
+    const res = await new GeminiAdapter({ apiKey: 'k', fetchImpl: respond(geminiReply) }).chat([{ role: 'user', content: 'x' }]);
+    expect(res.toolCalls).toEqual([{ id: 'g1', name: 'lookup_stock', arguments: '{"symbol":"INFY"}', providerExtras: signature }]);
+  });
+
+  const history = [
+    { role: 'user' as const, content: 'INFY?' },
+    {
+      role: 'assistant' as const,
+      content: null,
+      toolCalls: [{ id: 'g1', name: 'lookup_stock', arguments: '{"symbol":"INFY"}', providerExtras: signature }]
+    },
+    { role: 'tool' as const, toolCallId: 'g1', content: '{"exists":true}' }
+  ];
+
+  it('Gemini sends the signature back with the tool result', () => {
+    const body: any = new GeminiAdapter({ apiKey: 'k' }).buildChatRequestBody(history);
+    expect(body.messages[1].tool_calls[0]).toEqual({
+      extra_content: { google: { thought_signature: 'sig-abc' } },
+      id: 'g1',
+      type: 'function',
+      function: { name: 'lookup_stock', arguments: '{"symbol":"INFY"}' }
+    });
+  });
+
+  it('Groq never receives Gemini-only fields (safe when failover switches provider mid-conversation)', () => {
+    const body: any = new GroqAdapter({ apiKey: 'k' }).buildChatRequestBody(history);
+    expect(body.messages[1].tool_calls[0]).toEqual({
+      id: 'g1',
+      type: 'function',
+      function: { name: 'lookup_stock', arguments: '{"symbol":"INFY"}' }
+    });
   });
 });
