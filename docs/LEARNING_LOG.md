@@ -110,3 +110,53 @@ docker exec portfolioiq-mongo mongosh --quiet --eval "db.version()"   # -> 7.0.x
 **Interview angle:**
 - *"Why not mock Mongoose in the repository tests?"* A mock only proves you called the method you expected. A real in-memory Mongo proves the query, the unique index and the upsert semantics actually behave. That's exactly where bugs #5 and #6 lived.
 - *"Is `replaceTargets` atomic?"* Each operation in a `bulkWrite` is atomic on its own, but the batch as a whole is not. Full atomicity needs a multi-document transaction, which requires a replica set. That is acceptable for single-user target edits, and Atlas runs replica sets anyway if we ever needed it.
+
+---
+
+## 5. feat(llm): Groq provider with source reporting; remove Gemini and Bedrock
+
+**What changed:**
+- **New:** `backend/src/services/llm/groqAdapter.ts`, containing `GroqAdapter` and `LLMProviderError`.
+- **Rewritten:** `backend/src/services/llmService.ts`. It is Groq-only, and the new `explain()` returns `{ summary, source, reason }`.
+- **Changed:** `backend/src/services/llmPrompt.ts` has one new rule: amounts are in ₹, never $.
+- **Deleted:** `geminiAdapter.ts` and `bedrockAdapter.ts`, along with the `@google/genai` and `@aws-sdk/client-bedrock-runtime` dependencies.
+- **Tests:**
+  - New `tests/services/groqAdapter.test.ts` with 11 tests.
+  - `llmService.test.ts` loses the Gemini and Bedrock sections and gains source-reporting tests.
+
+**Why:**
+- Bedrock never worked in production (audit finding #1), and Groq is free and fast, about 0.4 s per summary.
+- Exposing `source: 'llm' | 'fallback'` and a `reason` makes the fallback **observable**. A silent fallback is how the Bedrock failure went unnoticed.
+
+**Concepts:**
+- **Adapter pattern.** `LLMProvider` is a one-method interface: `generateText(system, user)`. Each vendor gets a small adapter that implements it. Swapping Bedrock for Groq changed *zero* lines of the prompt, validator, fallback or analysis engine.
+- **OpenAI-compatible API.** Groq exposes `POST /openai/v1/chat/completions` with `messages: [{role:'system'}, {role:'user'}]`, the same shape as OpenAI. That is why there is no SDK, just `fetch` with a `Bearer` token.
+- **Guardrail pipeline** (all in `LLMService.explain`):
+  - computed analysis → prompt (rules plus data in a fenced JSON block, to resist prompt injection)
+  - → model
+  - → `validateLLMOutput` (banned words such as buy, sell, hold or recommend, and 2–4 sentences)
+  - → either the model text or the deterministic `generateFallbackSummary`.
+
+  The user never sees unvalidated model output.
+- **Choosing a model with evidence.** The key's `/models` list showed that Llama 3.3 is retired. The three current chat models all ran on the real prompt:
+  - `gpt-oss-120b` invented a derived figure ("51.8%").
+  - `qwen/qwen3.8-27b` was the most concise and the fastest, and it stuck to the given numbers. That makes it the default, set by `GROQ_MODEL`.
+- **Reasoning models.** These "think" before answering. `reasoning_format: 'hidden'` (Qwen) and `reasoning_effort: 'low'` (gpt-oss) keep only the final answer and cut latency. `max_completion_tokens` leaves room for the thinking tokens. As a last defence, any inline `<think>` block is stripped.
+- **Typed errors** (`NOT_CONFIGURED`, `HTTP_ERROR`, `TIMEOUT`, `NETWORK_ERROR`, `MALFORMED_RESPONSE`) make logs actionable. They **never include the API key**, and a test asserts that.
+- **Timeouts with `AbortController`.** Without one, a hung upstream request would hang the `/analysis` request too.
+- **Injecting `fetch`** (`fetchImpl`) lets tests simulate every failure mode without touching the network.
+
+**How to verify:**
+```bash
+cd backend && npx vitest run tests/services   # 39 passed
+```
+
+**Interview angle:**
+- *"How do you stop the LLM from giving financial advice?"* Three layers:
+  1. A system prompt with explicit rules.
+  2. Data isolation: the numbers go in a fenced JSON block that is marked "data only".
+  3. Post-generation validation with a word-boundary banned-term regex and a sentence count.
+
+  If validation fails, we return a deterministic template built from the same numbers.
+- *"Why not just trust the prompt?"* Prompts are probabilistic and validators are deterministic. The prompt lowers the failure rate, and the validator guarantees what the user sees.
+- *"What does the LLM receive?"* Only the *computed* analysis: totals, sector weights, concentration and drift. It never receives raw holdings, so it has no reason or room to invent figures.

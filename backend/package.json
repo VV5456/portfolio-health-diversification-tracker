@@ -13,10 +13,8 @@
     "digest": "tsx src/scripts/runDigest.ts"
   },
   "dependencies": {
-    "@aws-sdk/client-bedrock-runtime": "^3.650.0",
     "@aws-sdk/client-dynamodb": "^3.650.0",
     "@aws-sdk/lib-dynamodb": "^3.650.0",
-    "@google/genai": "^2.23.0",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",

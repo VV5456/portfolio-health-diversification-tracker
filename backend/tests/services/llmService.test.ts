@@ -4,33 +4,11 @@ import { LLMProvider } from '../../src/services/llm/llmProvider.js';
 import { validateLLMOutput } from '../../src/services/llmValidator.js';
 import { generateFallbackSummary } from '../../src/services/llmFallback.js';
 import { buildLLMPrompt } from '../../src/services/llmPrompt.js';
-import { GeminiAdapter } from '../../src/services/llm/geminiAdapter.js';
-import { BedrockAdapter } from '../../src/services/llm/bedrockAdapter.js';
+import { GroqAdapter } from '../../src/services/llm/groqAdapter.js';
 import { computeAnalysis } from '../../src/engine/computeAnalysis.js';
 import { HoldingsRepository } from '../../src/db/holdingsRepository.js';
 import { TargetsRepository } from '../../src/db/targetsRepository.js';
 import { PortfolioAnalysis, Holding } from '../../src/types/index.js';
-
-// Mock @google/genai SDK
-vi.mock('@google/genai', () => {
-  return {
-    GoogleGenAI: vi.fn().mockImplementation(() => ({
-      models: {
-        generateContent: vi.fn()
-      }
-    }))
-  };
-});
-
-// Mock Bedrock ConverseCommand
-vi.mock('@aws-sdk/client-bedrock-runtime', () => {
-  return {
-    BedrockRuntimeClient: vi.fn().mockImplementation(() => ({
-      send: vi.fn()
-    })),
-    ConverseCommand: vi.fn().mockImplementation((input) => input)
-  };
-});
 
 describe('LLM Explanation Layer (TASK 8 Audit & Hardening)', () => {
   const originalEnv = process.env;
@@ -197,85 +175,44 @@ describe('LLM Explanation Layer (TASK 8 Audit & Hardening)', () => {
     });
   });
 
-  describe('4. Gemini Adapter Integration (@google/genai)', () => {
-    it('should invoke GoogleGenAI with contents and systemInstruction config', async () => {
-      const { GoogleGenAI } = await import('@google/genai');
-      const mockGenerateContent = vi.fn().mockResolvedValue({
-        text: 'Your portfolio has a total value of ₹1,52,340. The IT sector comprises 52.5% of total value. This is above your target allocation of 30%.'
-      });
-
-      vi.mocked(GoogleGenAI).mockImplementation(() => ({
-        models: {
-          generateContent: mockGenerateContent
-        }
-      }) as any);
-
-      const adapter = new GeminiAdapter('test-key', 'gemini-2.5-flash');
-      const result = await adapter.generateText('sys prompt', 'user prompt');
-
-      expect(result).toContain('total value of ₹1,52,340');
-      expect(mockGenerateContent).toHaveBeenCalledWith({
-        model: 'gemini-2.5-flash',
-        contents: 'user prompt',
-        config: {
-          systemInstruction: 'sys prompt'
-        }
-      });
+  describe('4. Provider wiring & source reporting (LLMService.explain)', () => {
+    it('uses Groq by default', () => {
+      expect((new LLMService() as any).provider).toBeInstanceOf(GroqAdapter);
     });
 
-    it('should throw error when GEMINI_API_KEY is missing', async () => {
-      const adapter = new GeminiAdapter('', 'gemini-2.5-flash');
-      await expect(adapter.generateText('sys', 'user')).rejects.toThrow('GEMINI_API_KEY environment variable is not configured');
+    it('reports source=llm for valid model output', async () => {
+      const provider: LLMProvider = {
+        generateText: vi.fn().mockResolvedValue('Your portfolio is worth ₹1,52,340. IT makes up 52.51% of it.')
+      };
+      const result = await new LLMService(provider).explain(sampleAnalysis);
+      expect(result).toEqual({ summary: 'Your portfolio is worth ₹1,52,340. IT makes up 52.51% of it.', source: 'llm' });
     });
-  });
 
-  describe('5. Bedrock Adapter Integration (ConverseCommand)', () => {
-    it('should invoke BedrockRuntimeClient using ConverseCommand', async () => {
-      const { BedrockRuntimeClient } = await import('@aws-sdk/client-bedrock-runtime');
-      const mockSend = vi.fn().mockResolvedValue({
-        output: {
-          message: {
-            content: [
-              {
-                text: 'Your portfolio has a total valuation of ₹1,52,340. IT sector represents 52.5% of overall value.'
-              }
-            ]
-          }
-        }
-      });
+    it('reports source=fallback with the validation reason for banned output', async () => {
+      const provider: LLMProvider = {
+        generateText: vi.fn().mockResolvedValue('IT is 52% of the portfolio. You should sell some TCS.')
+      };
+      const result = await new LLMService(provider).explain(sampleAnalysis);
+      expect(result.source).toBe('fallback');
+      expect(result.reason).toContain('banned term');
+      expect(result.summary).toBe(generateFallbackSummary(sampleAnalysis));
+    });
 
-      vi.mocked(BedrockRuntimeClient).mockImplementation(() => ({
-        send: mockSend
-      }) as any);
+    it('reports source=fallback with the provider error message when the provider throws', async () => {
+      const provider: LLMProvider = { generateText: vi.fn().mockRejectedValue(new Error('Groq HTTP 401: Invalid API Key')) };
+      const result = await new LLMService(provider).explain(sampleAnalysis);
+      expect(result).toMatchObject({ source: 'fallback', reason: 'Groq HTTP 401: Invalid API Key' });
+    });
 
-      const adapter = new BedrockAdapter(new BedrockRuntimeClient({}), 'anthropic.claude-3-haiku-20240307-v1:0');
-      const result = await adapter.generateText('sys prompt', 'user prompt');
-
-      expect(result).toContain('total valuation of ₹1,52,340');
-      expect(mockSend).toHaveBeenCalled();
+    it('does not call the provider for an empty portfolio', async () => {
+      const provider: LLMProvider = { generateText: vi.fn() };
+      const result = await new LLMService(provider).explain({ holdings: [] });
+      expect(provider.generateText).not.toHaveBeenCalled();
+      expect(result.source).toBe('fallback');
     });
   });
 
-  describe('6. Provider Selection & Invalid Configuration', () => {
-    it('should select GeminiAdapter when LLM_PROVIDER=gemini', () => {
-      process.env.LLM_PROVIDER = 'gemini';
-      const service = new LLMService();
-      expect((service as any).provider).toBeInstanceOf(GeminiAdapter);
-    });
-
-    it('should select BedrockAdapter when LLM_PROVIDER=bedrock', () => {
-      process.env.LLM_PROVIDER = 'bedrock';
-      const service = new LLMService();
-      expect((service as any).provider).toBeInstanceOf(BedrockAdapter);
-    });
-
-    it('should throw explicit error when LLM_PROVIDER is invalid', () => {
-      process.env.LLM_PROVIDER = 'openai';
-      expect(() => new LLMService()).toThrow('Invalid LLM_PROVIDER: "openai"');
-    });
-  });
-
-  describe('7. Failure Isolation & Portfolio Analysis Preservation', () => {
+  describe('5. Failure Isolation & Portfolio Analysis Preservation', () => {
     it('should preserve complete calculated portfolio analysis even when LLM provider fails', async () => {
       const mockHoldings: Holding[] = [
         {
