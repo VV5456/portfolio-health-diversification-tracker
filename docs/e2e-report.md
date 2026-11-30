@@ -50,3 +50,54 @@ _To be completed after `aws login`: the Bedrock error from the Lambda logs, and 
 ## Data backup
 
 The live data (2 holdings: BSE and RELIANCE; 2 targets: IT 70 and Banking 30) was exported to `scripts/seed/aws-export.json` before teardown.
+
+---
+
+# E2E re-test: MERN version (after migration)
+
+**Date:** 2026-11-30
+**Stack:** MongoDB 7 in Docker, Express 5 / Node 24, React 18 + Vite. Prices come from live Yahoo Finance and summaries from live Groq (`qwen/qwen3.8-27b`).
+**Method:**
+1. `npm test`, giving 142 backend tests.
+2. `npm run build`.
+3. `npm run seed`, which loads the demo portfolio: 5 holdings across 4 sectors.
+4. curl against the real server.
+5. A browser run in Chrome via the Vite proxy.
+6. Failure drills with deliberately broken configuration.
+
+## Status of each original finding
+
+| # | Finding | Status | Proof |
+|---|---|---|---|
+| 1 | LLM never worked (always fallback) | ✅ Fixed | `GET /api/analysis` returns `aiSummarySource: "llm"` with a Groq-written summary that passes the validator (₹ figures, no advice). The UI shows an **AI · verified** badge. |
+| 2 | One unknown ticker produced a 502 for the whole analysis | ✅ Fixed | `POST FAKECO` returns 400 `UNKNOWN_SYMBOL` (real Yahoo 404). A holding with no price is flagged in `unpricedSymbols` and the request returns 200. |
+| 3 | Inconsistent UI after #2 | ✅ Fixed | A red banner names the unpriced symbol, the row shows "No price" and dashes, and totals exclude it consistently. |
+| 4 | Targets could exceed 100% | ✅ Fixed | The API returns 400 `TARGETS_EXCEED_100`. In the UI, 165% turns red and Save is disabled. |
+| 5 | Deleted targets came back | ✅ Fixed | Posting an array replaces the whole set, which an API test covers. |
+| 6 | Cache write could recreate a deleted holding | ✅ Fixed | `updateOne` without upsert; a repository test covers it. |
+| 7 | Scheduled analyzer was a stub | ✅ Fixed | node-cron job. `npm run digest` saved a full digest (₹184,129.50, concentration high, `llm` summary) to `digests`. |
+| 8 | Sector map: 36 symbols, `HUNVR` typo | ✅ Fixed | 58 symbols across 19 sectors, each checked against Yahoo. |
+| 9 | Hard-coded AWS URL in the frontend | ✅ Fixed | Relative `/api` plus a Vite proxy, and a single origin in production. |
+| 10 | Unused env vars, `.env` never loaded | ✅ Fixed | `config/env.ts` (dotenv) and documented `.env.example` files. |
+| 11 | Narrow target input, table overflow | ✅ Fixed | Two-line target rows, and a 7-column table that fits without a scrollbar (screenshot check). |
+| 12 | Inconsistent branding and AWS wording | ✅ Fixed | PortfolioIQ everywhere. No AWS or DynamoDB text remains in the UI. |
+| 13 | Latency of about 3.5 s | ✅ Fixed | Parallel pricing, capped at 6 concurrent requests. |
+
+## Failure drills (real server, with broken configuration injected through environment variables)
+
+| Drill | How | Result |
+|---|---|---|
+| Invalid Groq key | `GROQ_API_KEY=gsk_invalid…` | ✅ The server logs `[llm] provider error (Groq HTTP 401: Invalid API Key); using fallback summary`, with the key never printed. The response is 200 with `aiSummarySource: "fallback"`, and the UI shows a **Rule-based** badge. |
+| Price provider down | `MARKET_DATA_BASE_URL=http://127.0.0.1:9/unreachable` | ✅ All 5 holdings show `isPriceCached: true` (amber **Cached** badges), and the totals are unchanged at ₹1,84,660.50. |
+| Add a holding while the provider is down | `POST WIPRO` during the outage | ✅ 200 with `warnings: ["Market data provider is unavailable, so the symbol could not be verified."]`. WIPRO appears in `unpricedSymbols` with a "No price" badge and is excluded from totals. |
+| Invalid input | empty symbol, quantity 0, quantity as a string, `<script>` symbol, malformed JSON, no body | ✅ 400 `INVALID_INPUT` with field `details`. Malformed JSON returns 400, not 500. These are covered by API tests. |
+| Unknown route | `GET /api/nope` | ✅ JSON 404 `Route GET /api/nope does not exist.` |
+| DB down | `GET /api/health` while Mongo is disconnected | ✅ 503 `{"status":"degraded"}` (API test). |
+
+## Browser flow (Chrome, localhost:3000 to Vite proxy to Express :4000)
+
+- ✅ The dashboard loads the seeded portfolio: totals, 7-column table, sector breakdown, concentration **HIGH** (top 3 = 67.1%) and drift per target.
+- ✅ An unknown ticker gives an inline error, and no row is added.
+- ✅ Targets over 100% are blocked client-side.
+- ✅ Delete goes through the custom modal and the dashboard recalculates.
+- ✅ The outage mode banners and badges render as described above.
