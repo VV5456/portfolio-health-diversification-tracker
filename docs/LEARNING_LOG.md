@@ -597,3 +597,25 @@ The backend already returned this information (commit 6). This commit makes it v
 
 **Interview angle:**
 - *"How would you deploy this?"* Build once (`tsc` plus `vite build`), run `node dist/server.js` on any Node host, and point `MONGODB_URI` at Atlas. Express serves the SPA, so it's one service, one URL and no CORS. Secrets live in the host's env settings.
+
+---
+
+## 19. test: download the in-memory MongoDB binary once before tests run
+
+**What changed:**
+- **`backend/tests/setup/globalSetup.ts`:** calls `MongoBinary.getPath()` once, which downloads or locates `mongod`.
+- **`backend/vitest.config.ts`:** registers it as `globalSetup` and raises `hookTimeout` to 120 s.
+
+**Why:** After a clean `npm ci`, the first `npm test` showed 3 suites skipped and a `LockFile.unlock` error. Every DB-backed test file starts its own `MongoMemoryServer`. With no cached binary, about 8 files ran in parallel and all tried to download the same ~75 MB `mongod` at once, and they fought over the download lock. Any fresh clone, CI runner or new laptop would hit this on its first run.
+
+**Verified:** I moved `~/.cache/mongodb-binaries` aside to simulate a fresh machine, then ran `npx vitest run`. The result was **142/142 passing**, with exactly one binary downloaded.
+
+**Concepts:**
+- **Vitest `globalSetup` vs `setupFiles`.** `globalSetup` runs **once** in the main process before any worker starts, which suits one-time downloads, starting a shared server or seeding. `setupFiles` runs in **every** test file's worker. Hooks such as `beforeAll` inside a helper also run once per file.
+- **Parallel test files are separate processes.** Vitest runs files in parallel worker threads or processes. Anything shared, like a download cache, a port or a database name, needs coordinating. Each file here gets its own in-memory MongoDB on a random port, so tests can't leak data into each other.
+- **Tests that pass only on a warm cache are flaky tests.** They hide until CI or a new teammate runs them. Reproducing the cold state on purpose is how you confirm a fix.
+
+**How to verify:** delete `~/.cache/mongodb-binaries` (it re-downloads, about 75 MB), then run `cd backend && npx vitest run`. All 142 pass.
+
+**Interview angle:**
+- *"How do you test against a real database without a shared test DB?"* `mongodb-memory-server` starts a real `mongod` per test file, in memory, on a random port. The collections are wiped after each test. The binary is downloaded once in `globalSetup`.
