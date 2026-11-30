@@ -53,3 +53,24 @@ export interface PortfolioAnalysis {
   targetDrift: TargetDriftItem[];
   aiSummary: string;
 }
+
+/**
+ * Persistence contracts. The analysis engine, price fetcher and routes depend on
+ * these interfaces, not on MongoDB, so storage can be swapped (or mocked in tests)
+ * without touching business logic.
+ */
+export interface IHoldingsRepository {
+  getHoldings(userId: string): Promise<Holding[]>;
+  getHolding(userId: string, stockSymbol: string): Promise<Holding | null>;
+  saveHolding(holding: Holding): Promise<Holding>;
+  /** Updates the cached price of an EXISTING holding. Must never create a holding. */
+  updatePriceCache(userId: string, stockSymbol: string, lastKnownPrice: number, lastFetchedAt: string): Promise<void>;
+  deleteHolding(userId: string, stockSymbol: string): Promise<boolean>;
+}
+
+export interface ITargetsRepository {
+  getTargets(userId: string): Promise<TargetAllocation[]>;
+  saveTarget(target: TargetAllocation): Promise<TargetAllocation>;
+  /** Replaces the user's whole target set (categories not in `targets` are removed). */
+  replaceTargets(userId: string, targets: TargetAllocation[]): Promise<TargetAllocation[]>;
+}

@@ -81,3 +81,32 @@ docker exec portfolioiq-mongo mongosh --quiet --eval "db.version()"   # -> 7.0.x
 
 **Interview angle:**
 - *"Where do secrets live?"* In `backend/.env`, which git ignores (`.env.example` documents the names). On a host like Render they are dashboard env vars. Secrets never go in the frontend bundle, because anything Vite bundles is public.
+
+---
+
+## 4. feat(backend): Mongoose models and repositories behind interfaces
+
+**What changed:**
+- `backend/src/types/index.ts`: new `IHoldingsRepository` and `ITargetsRepository` interfaces.
+- `backend/src/models/Holding.ts` and `TargetAllocation.ts`: Mongoose schemas with compound unique indexes.
+- `backend/src/repositories/holdingsRepository.ts` and `targetsRepository.ts`: MongoDB implementations.
+- `backend/tests/helpers/mongoMemory.ts`, plus 12 repository tests against a real in-memory MongoDB.
+
+**Why:** These replace the DynamoDB repositories. They also fix two bugs from the audit at the data layer:
+- **#5, deleted targets reappear:** the new `replaceTargets` stores exactly the set the UI sends.
+- **#6, ghost rows:** `updatePriceCache` no longer upserts, so it can't recreate a deleted holding.
+
+**Concepts:**
+- **Repository pattern and dependency inversion.** The engine (`computeAnalysis`) will depend on `IHoldingsRepository`, which is an *interface*, not on MongoDB. That made the database swap possible without touching the calculations. It also lets tests pass in fakes.
+- **Mongoose schema vs model vs document.** The *schema* declares fields, types and validators. The *model* (`HoldingModel`) is the class you query with. A *document* is one record.
+- **Compound unique index** `{ userId: 1, stockSymbol: 1 }` is the Mongo version of DynamoDB's partition key + sort key. The database itself rejects duplicates, and there is a test proving it: `E11000 duplicate key`.
+- **Upsert** means *update if it exists, insert if it doesn't*. `findOneAndReplace(..., { upsert: true })` is the save path. `updateOne(..., { upsert: false })` is the cache path, which must never create anything.
+- **`bulkWrite`** sends several operations in one round trip. `replaceTargets` runs N `replaceOne` upserts plus a `deleteMany` with `$nin` ("not in the list").
+- **`.lean()`** returns plain JS objects instead of full Mongoose documents. It is faster, and the objects serialize exactly like the API contract. The `{ _id: 0 }` projection hides Mongo's internal id.
+- **`mongodb-memory-server`** starts a real `mongod` process in memory for each test file, so tests exercise real queries and indexes, not mocks. `afterEach` wipes the collections so tests stay independent.
+
+**How to verify:** `cd backend && npx vitest run tests/repositories` gives 12 passed.
+
+**Interview angle:**
+- *"Why not mock Mongoose in the repository tests?"* A mock only proves you called the method you expected. A real in-memory Mongo proves the query, the unique index and the upsert semantics actually behave. That's exactly where bugs #5 and #6 lived.
+- *"Is `replaceTargets` atomic?"* Each operation in a `bulkWrite` is atomic on its own, but the batch as a whole is not. Full atomicity needs a multi-document transaction, which requires a replica set. That is acceptable for single-user target edits, and Atlas runs replica sets anyway if we ever needed it.
