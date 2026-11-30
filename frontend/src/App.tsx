@@ -76,7 +76,7 @@ export const App: React.FC = () => {
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'Unable to connect to Portfolio Tracker API. Please check network connection.'
+          : 'Unable to connect to the PortfolioIQ API. Please check network connection.'
       );
       return false;
     } finally {
@@ -293,8 +293,8 @@ export const App: React.FC = () => {
       {/* Footer */}
       <footer className="border-t border-slate-900 bg-slate-950 py-4 text-center text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>BharatBuilds Portfolio Tracker — Deployed AWS MVP</span>
-          <span className="font-mono text-[11px] text-slate-400">Endpoint: https://5gv00gm0g4.execute-api.ap-south-1.amazonaws.com/Prod</span>
+          <span>PortfolioIQ · Prices from Yahoo Finance (NSE) · For information only, not investment advice</span>
+          <span className="font-mono text-[11px] text-slate-400">MongoDB · Express · React · Node</span>
         </div>
       </footer>
     </div>

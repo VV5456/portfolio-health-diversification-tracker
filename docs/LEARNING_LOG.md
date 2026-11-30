@@ -432,3 +432,29 @@ Before committing, I checked every one of the 58 symbols against `https://query1
 **Interview angle:**
 - *"How does your frontend find the backend in dev vs prod?"* It always uses the relative `/api`. In dev, Vite proxies it to Express. In prod, Express serves the SPA, so it's the same origin. There are no environment-specific URLs and no CORS.
 - *"Why can't you put the Groq API key in the React app?"* Everything in a frontend bundle is public. The key stays on the server, and the browser only ever sees the computed summary.
+
+---
+
+## 14. fix(frontend): consistent PortfolioIQ branding, remove AWS wording
+
+**What changed:**
+- **Header:** "BharatBuilds Portfolio Tracker" and the "Live AWS API" badge become **PortfolioIQ** with a "Guardrailed AI" badge, whose tooltip explains the advice guardrail.
+- **Footer:** the AWS endpoint URL is replaced by a data-source note plus a "not investment advice" disclaimer.
+- **Delete modal:** "remove the holding from DynamoDB" becomes "permanently removes the holding from your portfolio".
+- **`index.html`:**
+  - title is "PortfolioIQ · Portfolio Risk Analytics"
+  - adds a meta description
+  - inline SVG favicon; `/vite.svg` didn't exist and gave a 404 on every load
+- **`frontend/package.json`:** the name is now `portfolioiq-frontend`.
+
+**Why:** Audit finding #12. The app showed three different names, and the UI exposed infrastructure details (DynamoDB, the AWS URL) that users don't care about and that are now wrong.
+
+**Concepts:**
+- **Don't leak implementation details into the UI.** "Removed from DynamoDB" ties copy to a storage engine, and the migration proved how quickly that goes stale. UI copy should describe *user* outcomes.
+- **Disclaimers are part of the guardrail.** The LLM validator blocks advice, and the footer says plainly that the output is information only. Defense in depth applies to product copy too.
+- **Data-URI favicon.** A tiny SVG can be inlined in `<link rel="icon" href="data:image/svg+xml,...">`, which avoids an extra file and request. Characters like `<`, `#` and `'` must be URL-encoded (`%3C`, `%23`, `%27`).
+
+**How to verify:** `cd frontend && npm run build`, then `grep -rn "BharatBuilds\|AWS\|DynamoDB" src index.html` finds nothing.
+
+**Interview angle:**
+- *"What does the 'Guardrailed AI' badge mean?"* Every AI summary passes through a validator that rejects advisory words (buy, sell, invest, recommend…) and enforces 2–4 sentences. If the model fails the check or is unavailable, users see a rule-based summary built from the same numbers.

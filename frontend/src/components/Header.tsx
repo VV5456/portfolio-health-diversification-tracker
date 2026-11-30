@@ -28,11 +28,14 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="min-w-0">
               <div className="flex items-center space-x-2 flex-wrap gap-y-1">
                 <h1 className="text-base sm:text-lg font-bold tracking-tight text-white truncate">
-                  BharatBuilds <span className="text-emerald-400">Portfolio Tracker</span>
+                  Portfolio<span className="text-emerald-400">IQ</span>
                 </h1>
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold bg-emerald-950/90 text-emerald-400 border border-emerald-800/80 px-2 py-0.5 rounded-full shrink-0">
+                <span
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold bg-emerald-950/90 text-emerald-400 border border-emerald-800/80 px-2 py-0.5 rounded-full shrink-0"
+                  title="AI summaries are checked by a guardrail and never contain buy/sell advice"
+                >
                   <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                  Live AWS API
+                  Guardrailed AI
                 </span>
               </div>
               <p className="text-xs text-slate-400 truncate">

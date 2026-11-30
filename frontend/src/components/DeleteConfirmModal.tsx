@@ -25,7 +25,7 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
           </div>
           <div>
             <h3 className="text-lg font-bold text-white tracking-tight">Delete Position</h3>
-            <p className="text-xs text-slate-400">This action will remove the holding from DynamoDB.</p>
+            <p className="text-xs text-slate-400">This permanently removes the holding from your portfolio.</p>
           </div>
         </div>
 
