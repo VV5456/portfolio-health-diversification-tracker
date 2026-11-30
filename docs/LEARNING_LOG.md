@@ -536,3 +536,39 @@ The backend already returned this information (commit 6). This commit makes it v
 
 **Interview angle:**
 - *"How does the user know the AI summary is trustworthy?"* It's generated only from computed numbers, then validated (no advice words, 2–4 sentences), and labelled. If anything fails, a deterministic rule-based summary is shown and labelled "Rule-based".
+
+---
+
+## 17. chore: root package.json, one command to run the whole stack
+
+**What changed:** a new root `package.json`, with `concurrently` and `wait-on` as dev dependencies.
+
+| Command | What it does |
+|---|---|
+| `npm run install:all` | installs root, backend and frontend |
+| `npm run db:up` / `db:down` | `docker compose up -d --wait` starts MongoDB and **waits until its healthcheck passes** |
+| `npm run dev` | API (:4000) and web (:3000) together, with coloured `[api]`/`[web]` logs. The web server starts only after `/api/health` answers |
+| `npm test` | backend test suite |
+| `npm run build` | `tsc` for the backend, then a Vite build of the frontend |
+| `npm start` | production: one Express process serves the API **and** the built React app |
+| `npm run seed` / `npm run digest` | demo data, or one digest run |
+
+**Why:** Before, you needed three terminals and had to know which folder runs what. Now the whole local workflow is `npm run db:up && npm run dev`.
+
+**Verified:**
+- `npm run dev`: `localhost:3000/api/health` returns `{"status":"ok","db":"connected"}` through the proxy.
+- `npm run build && NODE_ENV=production npm start`, all on `:4000`:
+  - `/` serves the React app.
+  - `/some/client/route` also serves `index.html` (SPA fallback).
+  - `/api/nope` returns a JSON 404.
+  - There is no `Access-Control-Allow-Origin` header (same origin) and no `X-Powered-By`.
+
+**Concepts:**
+- **A monorepo without a monorepo tool.** `npm --prefix backend run dev` runs a script in a subfolder. That's enough for two packages; npm workspaces or Turborepo pay off with more packages or shared code.
+- **`concurrently -k`.** Runs processes side by side, prefixes their logs, and with `-k` stops all of them if one dies. Otherwise a crashed API leaves an orphaned Vite server.
+- **Readiness, not sleeps.** `wait-on http-get://localhost:4000/api/health` blocks until the API answers. This fixes the race seen in entry 13, where Vite was ready before Express. `docker compose up --wait` does the same for Mongo using the container's healthcheck.
+- **Single-service production.** `NODE_ENV=production` turns CORS off, and Express serves `frontend/dist` plus an SPA fallback route, so the deploy is a single web service plus a database.
+- **`engines.node >= 20`.** Documents the runtime. It's needed for the built-in `fetch` that the Groq and Yahoo calls use.
+
+**Interview angle:**
+- *"How do I run your project?"* `npm run install:all`, then `npm run db:up`, `npm run seed`, `npm run dev`, and open localhost:3000. That's four commands and no cloud account.

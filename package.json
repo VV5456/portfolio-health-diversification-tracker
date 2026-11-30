@@ -1,0 +1,24 @@
+{
+  "name": "portfolioiq",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PortfolioIQ: MERN portfolio risk analytics with guardrailed LLM summaries (Groq)",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "install:all": "npm install && npm --prefix backend install && npm --prefix frontend install",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "dev": "concurrently -k -n api,web -c cyan,magenta \"npm --prefix backend run dev\" \"wait-on -t 60000 http-get://localhost:4000/api/health && npm --prefix frontend run dev\"",
+    "test": "npm --prefix backend test",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "start": "npm --prefix backend start",
+    "seed": "npm --prefix backend run seed",
+    "digest": "npm --prefix backend run digest"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7",
+    "wait-on": "^9.5.1"
+  }
+}
