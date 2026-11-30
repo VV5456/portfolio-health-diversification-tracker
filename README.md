@@ -29,6 +29,7 @@ The summary is guardrailed so it **never gives investment advice**: no buy, sell
   - If Yahoo is down, cached prices are used and marked **Cached**.
   - A holding with no price at all is flagged and kept out of the totals; it doesn't break the page.
   - If Groq is down, the rule-based summary is shown.
+- **Ask PortfolioIQ (chatbot):** a floating assistant that answers questions about your portfolio ("why is my risk high?", "what does drift mean?") and builds **what-if portfolios** before you invest ("₹1 lakh split 40% TCS, 30% HDFCBANK, 30% ITC", "what if I add 20 SUNPHARMA?"). Every number comes from the real analysis engine through tool calls, and a guardrail keeps the answers information-only.
 - **Weekly digest:** a node-cron job (Mondays 09:00 IST) saves a snapshot of the analysis to MongoDB. Read them through `GET /api/digests`.
 
 ## Quick start
@@ -48,7 +49,7 @@ Then open **http://localhost:3000**.
 | Script (repo root) | What it does |
 |---|---|
 | `npm run dev` | Express API (tsx watch) and the Vite dev server. Vite proxies `/api` to `:4000` |
-| `npm test` | Backend test suite (Vitest): 142 tests in 13 files |
+| `npm test` | Backend test suite (Vitest): 230 tests in 18 files |
 | `npm run build` | Compiles the backend (`tsc`) and builds the frontend (Vite) |
 | `npm start` | Production: one Express process serves `/api` **and** the built React app |
 | `npm run seed` | Loads the demo portfolio. `npm run seed -- --aws` restores the data exported from the old AWS deployment |
@@ -66,6 +67,8 @@ Then open **http://localhost:3000**.
 | `GROQ_API_KEY` | (empty) | **Secret.** Kept server-side only. Without it, summaries are rule-based |
 | `GROQ_MODEL` | `qwen/qwen3.8-27b` | Any Groq chat model |
 | `GROQ_TIMEOUT_MS` | `15000` | LLM request timeout |
+| `GROQ_CHAT_MODEL` | `openai/gpt-oss-120b` | Chatbot model. It needs reliable tool calling |
+| `CHAT_RATE_LIMIT_PER_MIN` | `20` | Chat requests per client IP per minute |
 | `MARKET_DATA_BASE_URL` | Yahoo chart API | Override, for example to simulate an outage |
 | `ENABLE_DIGEST_CRON` | `true` | Turns the weekly job on or off |
 | `DIGEST_CRON` / `DIGEST_TIMEZONE` | `0 9 * * 1` / `Asia/Kolkata` | Digest schedule |
@@ -105,6 +108,7 @@ docs/                     architecture, API contract, database, ADRs, E2E report
 | GET / POST | `/api/targets` | List targets / replace the set (array) or upsert one |
 | GET | `/api/analysis` | Full analysis plus the AI summary |
 | GET | `/api/digests?limit=5` | Saved weekly digests |
+| POST | `/api/chat` | Ask PortfolioIQ: grounded answers and what-if scenarios (read-only, rate-limited) |
 
 Full request and response shapes and error codes are in [`docs/api-contract.md`](docs/api-contract.md).
 
@@ -114,13 +118,19 @@ Full request and response shapes and error codes are in [`docs/api-contract.md`]
 npm test
 ```
 
-There are **142 tests in 13 files**, and they need no network:
+There are **230 tests in 18 files**, and they need no network:
 
 - **Engine:** the math, the price-fallback chain, unpriced holdings and the concurrency cap.
 - **Services:** the Groq adapter (with mocked `fetch`), the LLM guardrail and fallback, and Yahoo parsing and lookup.
 - **Repositories:** run against an in-memory MongoDB (`mongodb-memory-server`).
 - **API:** supertest against the real Express app with real repositories. Only Yahoo and Groq are faked.
 - **Jobs and scripts:** the digest job and the seed script.
+- **Chatbot:**
+  - the what-if scenario engine
+  - the advice guardrail (allowed vs blocked phrasing)
+  - the tool loop with a scripted fake model
+  - Groq tool-call parsing
+  - the `/api/chat` validation and rate limit
 
 ## Deployment
 

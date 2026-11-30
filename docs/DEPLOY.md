@@ -39,7 +39,9 @@ The indexes are created automatically on first start, because `connectMongo()` r
 | `NODE_ENV` | `production` |
 | `MONGODB_URI` | the Atlas string from step 1 |
 | `GROQ_API_KEY` | your Groq key (store it as a secret) |
-| `GROQ_MODEL` | `qwen/qwen3.8-27b` (optional) |
+| `GROQ_MODEL` | `qwen/qwen3.8-27b` (optional, dashboard summary) |
+| `GROQ_CHAT_MODEL` | `openai/gpt-oss-120b` (optional, chatbot) |
+| `CHAT_RATE_LIMIT_PER_MIN` | `20` (optional) |
 | `DIGEST_TIMEZONE` | `Asia/Kolkata` (optional) |
 
    Don't set `PORT`. Render provides it, and `config/env.ts` reads it. `CORS_ORIGIN` isn't needed either, because production is same-origin.
@@ -64,6 +66,8 @@ The indexes are created automatically on first start, because `connectMongo()` r
   3. Wake the service shortly before the schedule with any uptime pinger.
 - **Scaling to more than one instance.** In-process cron would run once per instance. Use option 2 above, a single worker, or a DB lock.
 - **Secrets.** `GROQ_API_KEY` lives only in the host's environment settings, never in the repo or the frontend bundle.
+- **Chatbot throughput.** On Groq's free tier, each model allows about 8,000 tokens a minute, which is enough for a few chat questions a minute. The app retries short rate limits automatically. Beyond that, upgrade the Groq tier.
+- **Client IPs behind the host's proxy.** In production, Express trusts one proxy hop (`trust proxy = 1`), so the chat rate limit sees each visitor's real IP instead of the proxy's.
 - **Single user.** The app has no login. Anyone with the URL can edit the portfolio. Keep the URL private, or put it behind the host's basic-auth or IP allow-list, until multi-user auth exists.
 
 ## 4. Running the production build locally

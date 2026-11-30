@@ -33,6 +33,7 @@ It is a single-user app. Every request acts on `DEFAULT_USER_ID = "default-user"
 │ services/  marketDataService (Yahoo) · llmService (prompt → Groq → validator → fallback)         │
 │ repositories/  Holdings · Targets · Digest  (behind interfaces)                                  │
 │ jobs/weeklyDigest.ts   node-cron "0 9 * * 1" Asia/Kolkata → computeAnalysis → digests            │
+│ services/chat/   chatService (tool loop) · scenario (what-if on in-memory repos) · chatGuardrail │
 └────────┬───────────────────────────────┬───────────────────────────────┬─────────────────────────┘
          ▼                               ▼                               ▼
    MongoDB 7 (Mongoose 8)        Yahoo Finance chart API          Groq chat completions API
@@ -72,6 +73,17 @@ It is a single-user app. Every request acts on `DEFAULT_USER_ID = "default-user"
       4. If the provider fails or the output is rejected, `generateFallbackSummary` produces the text.
 5. The response is the analysis JSON plus `aiSummarySource: 'llm' | 'fallback'` and `unpricedSymbols`.
 
+## 3b. Request flow: `POST /api/chat` (Ask PortfolioIQ)
+
+1. The controller validates the conversation. Only `user` and `assistant` roles are allowed, the last message must be from the user, and the per-IP rate limit applies.
+2. `ChatService` builds the context. `computeAnalysis()` runs on the saved portfolio with no LLM, and a compact JSON of the result goes into the system prompt, together with the rules (information only, numbers only from context or tools).
+3. **The tool loop** (at most 3 rounds, with the final round tool-less):
+   - Groq (`GROQ_CHAT_MODEL`) can call `analyze_portfolio_scenario` or `lookup_stock`.
+   - `buildScenario()` turns rupees or shares into whole shares at live prices. It runs **the same `computeAnalysis()`** on `InMemoryHoldingsRepository` / `InMemoryTargetsRepository`, never writes anything, and makes no nested LLM call.
+   - Tool results go back to the model as `tool` messages. Malformed arguments are mapped leniently or returned as `{error}`.
+4. `validateChatReply()` blocks advisory patterns, and a blocked reply is replaced by a standard refusal. If the provider fails, the user gets a friendly fallback. A 429 is retried once when `retry-after` is 12 s or less.
+5. The response is `{ reply, source, scenario?, toolsUsed }`. The UI renders `scenario` as a card directly from the engine's JSON.
+
 ## 4. Failure behaviour
 
 | Failure | Behaviour |
@@ -82,6 +94,9 @@ It is a single-user app. Every request acts on `DEFAULT_USER_ID = "default-user"
 | Groq down, bad key, timeout or malformed reply | The rule-based summary is used, with `aiSummarySource: 'fallback'`. The key is never logged. |
 | Model output contains advice or has the wrong length | Same fallback. Unvalidated text is never shown. |
 | MongoDB disconnected | `GET /api/health` returns 503 `degraded`. |
+| Chat model down, bad key, timeout | `POST /api/chat` returns 200 with `source: 'fallback'` and a friendly message. The dashboard is unaffected |
+| Groq rate limit (free tier ~8k tokens/min) | One automatic retry if `retry-after` is 12 s or less, otherwise a "try again in N seconds" reply |
+| Chat model gives advice | Replaced by the standard refusal (`source: 'guardrail'`) |
 | Digest run fails | The error is logged. The API is unaffected and the next run retries. |
 
 ## 5. Configuration

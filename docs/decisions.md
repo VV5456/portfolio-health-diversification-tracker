@@ -131,6 +131,32 @@
 
 ---
 
+### ADR-13: "Ask PortfolioIQ" chatbot: grounded tool calling, information only
+* **Status:** Accepted (Nov 2026)
+* **Context:** Users want to ask free-form questions about their portfolio, and to see the full picture of a portfolio they are *planning*, before investing. The product rule ("information, not advice") must still hold.
+* **Decision:**
+  * **`POST /api/chat`** is stateless: the browser sends the conversation and the server stores nothing. It is **read-only**, with no write tools.
+  * **Grounding.**
+    * The current portfolio is computed by `computeAnalysis()` and sent as context.
+    * Hypotheticals go through the `analyze_portfolio_scenario` tool, which runs the **same engine** on in-memory repositories. `lookup_stock` checks symbols.
+    * The model is told to use only numbers from the context or tools.
+  * **Three layers against advice:**
+    1. Prompt rules, including "not even conditionally".
+    2. Grounded data.
+    3. `validateChatReply()`, an advisory-*pattern* check. The dashboard's single-word check would block facts like "you hold 5 stocks". A blocked reply is replaced by a refusal that points to facts and what-ifs.
+  * **Model: `openai/gpt-oss-120b` for chat** (`GROQ_CHAT_MODEL`). In live tests `qwen/qwen3.8-27b` mangled numeric tool-argument names (`amountInrR`, `rupees_number`), causing extra rounds and Groq `tool_use_failed` errors. gpt-oss produced clean arguments. The argument parser is also tolerant (prefix mapping, `"1,00,000"`), and `tool_use_failed` is retried once.
+  * **Free-tier budget** (~8k tokens/min, every model):
+    * a compact prompt (~1.2k tokens)
+    * 500 output tokens
+    * the last 10 messages only
+    * at most 3 tool rounds
+    * a `retry-after`-aware single retry
+    * a per-IP rate limit (20/min)
+  * **No streaming,** because each reply must pass the guardrail before the user sees it.
+* **Consequences:** Answers cite real, current numbers, and what-ifs are exact (whole shares, leftover cash). Throughput is bounded by the Groq free tier, which allows a few questions per minute. A paid tier or caching would raise that.
+
+---
+
 ## 2. Specification Mandated vs. Proposed Decisions Matrix
 
 | Topic | Specification Requirement | Proposed Implementation Detail |

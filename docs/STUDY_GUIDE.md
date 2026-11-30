@@ -72,14 +72,16 @@ If anything throws unexpectedly, Express 5 forwards the error to `middleware/err
 | "~50 mapped NSE stocks" | **58** symbols, 19 sectors, in `config/sector-mapping.json`, all checked against Yahoo |
 | "Usable during market-data failures via cached prices" | `resolvePrice` + `lastKnownPrice`. Failure drill in `e2e-report.md` |
 | "Weekly automated analysis" | `jobs/weeklyDigest.ts`, `npm run digest` |
-| "Tests passing" | **142/142 across 13 test files** (`npm test`) |
+| "Tests passing" | **230/230 across 18 test files** (`npm test`) |
+| "Chatbot over the portfolio" | `services/chat/*`, `POST /api/chat`, `components/chat/*`. What-ifs reuse `computeAnalysis` via in-memory repositories |
 
 **Suggested resume bullets (MERN version):**
 
 - Built **PortfolioIQ**, a MERN + TypeScript risk-analytics app (Express 5, MongoDB/Mongoose, React). It computes concentration (top-1/top-3 weights rated low/moderate/high), sector breakdown across **58 mapped NSE stocks**, and target drift, exposed through REST APIs.
 - Integrated an LLM (**Groq**, OpenAI-compatible API) that turns computed risk metrics into 2–4 sentence summaries for non-expert investors. A **guardrail** validates every response against advisory terms and length and falls back to a rule-based summary, so users never see unsafe output.
 - Designed for **graceful degradation**: cached last-known prices during market-data outages, per-holding isolation so one bad ticker can't fail the dashboard, and bounded-concurrency price fetching. A **node-cron weekly digest** reuses the same analysis engine.
-- Migrated the app from AWS serverless (Lambda, DynamoDB, Bedrock) to MERN after an end-to-end audit found 13 issues, including a silently failing Bedrock integration. Grew the test suite to **142 tests** (supertest API tests on in-memory MongoDB).
+- Migrated the app from AWS serverless (Lambda, DynamoDB, Bedrock) to MERN after an end-to-end audit found 13 issues, including a silently failing Bedrock integration. Grew the test suite to **230 tests** (supertest API tests on in-memory MongoDB).
+- Added **Ask PortfolioIQ**, a Groq tool-calling chatbot that answers questions about the portfolio and simulates what-if portfolios (budget in ₹ or shares) through the **same analysis engine** on in-memory repositories. It's grounded so it never invents numbers, guarded so it never gives buy/sell advice, and tuned for the free tier's token limits.
 
 ---
 
@@ -131,6 +133,28 @@ If anything throws unexpectedly, Express 5 forwards the error to `middleware/err
 
 ---
 
+## 5b. The chatbot (Ask PortfolioIQ) in one picture
+
+```
+Browser (ChatWidget) ──POST /api/chat {messages}──► chatController (validate, rate-limit)
+   ▲                                                    │
+   │                                              ChatService.reply()
+   │                                    context = computeAnalysis(saved portfolio)  ← same engine
+   │                                    Groq (gpt-oss-120b) ⇄ tools (≤3 rounds)
+   │                                       ├─ analyze_portfolio_scenario → buildScenario()
+   │                                       │     → computeAnalysis(InMemory repos)   ← same engine, nothing saved
+   │                                       └─ lookup_stock → Yahoo lookupSymbol
+   │                                    validateChatReply() → reply | refusal | fallback
+   └──────────── { reply, source, scenario?, toolsUsed } ◄──────┘   (ScenarioCard renders `scenario`)
+```
+
+**Questions to be ready for:**
+- *"How does it avoid hallucinating numbers?"* It never computes anything itself. Current figures are provided as context, and hypotheticals come from a tool that runs the tested engine. The UI's scenario card renders the engine's JSON, not the model's words.
+- *"What is tool calling?"* The model returns structured JSON naming a function and its arguments. *My code* validates and runs it, and the result goes back as a `tool` message. The model never executes anything itself.
+- *"How do you stop it giving advice?"* Prompt rules, grounded data, and a pattern-based output check with a standard refusal. Facts like "you hold 5 stocks" pass, and "you should sell TCS" doesn't.
+- *"What broke in testing?"* Two things. The free tier's ~8k tokens/min (fixed with a smaller prompt, output cap, history trim and `retry-after` retry). And Qwen mangling tool-argument names (fixed by switching the chat model after logging the raw calls, plus tolerant parsing).
+- *"Why no streaming?"* The guardrail must see the whole reply before the user does.
+
 ## 6. Suggested reading order of the code (about 2 hours)
 
 1. `backend/src/types/index.ts`: the data shapes and repository interfaces.
@@ -150,3 +174,4 @@ If anything throws unexpectedly, Express 5 forwards the error to `middleware/err
 3. Add retry with exponential backoff to Yahoo calls for 429/5xx responses, and test it with a fake `fetch`.
 4. Write a second `LLMProvider` (any OpenAI-compatible API) and switch providers by env var, without touching `llmService`.
 5. Show the latest digest on the dashboard using `GET /api/digests?limit=1`.
+6. Add a chat tool `compare_scenarios` that runs two what-ifs and returns both, and render two scenario cards side by side.
