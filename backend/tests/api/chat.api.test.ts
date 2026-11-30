@@ -97,4 +97,12 @@ describe('Chat API (POST /api/chat)', () => {
     expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
     expect(limited.chatModel.calls).toHaveLength(2);
   });
+
+  it('behind a trusted proxy, limits each visitor separately (X-Forwarded-For)', async () => {
+    const proxied = buildTestApp({ chatRateLimitPerMin: 1, trustProxy: 1 });
+    const from = (ip: string) => request(proxied.app).post('/api/chat').set('X-Forwarded-For', ip).send(ask('hi'));
+    expect((await from('203.0.113.1')).status).toBe(200);
+    expect((await from('203.0.113.2')).status).toBe(200); // different visitor, own bucket
+    expect((await from('203.0.113.1')).status).toBe(429);
+  });
 });

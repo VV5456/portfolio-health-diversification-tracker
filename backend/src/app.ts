@@ -10,6 +10,11 @@ export interface AppOptions {
   corsOrigin?: string;
   /** If set and it exists, serve the built React app from here (production, single origin). */
   staticDir?: string;
+  /**
+   * Number of reverse-proxy hops to trust for X-Forwarded-For (e.g. 1 on Render/Heroku).
+   * Without it, req.ip is the proxy's address and every visitor shares one rate-limit bucket.
+   */
+  trustProxy?: number;
 }
 
 /**
@@ -21,6 +26,7 @@ export interface AppOptions {
 export function createApp(deps: ApiDeps, options: AppOptions = {}): Express {
   const app = express();
   app.disable('x-powered-by');
+  if (options.trustProxy) app.set('trust proxy', options.trustProxy);
 
   if (options.corsOrigin) {
     app.use(cors({ origin: options.corsOrigin.split(',').map((o) => o.trim()) }));

@@ -72,7 +72,9 @@ export class FakeChatModel implements ChatProvider {
 }
 
 /** Real Express app + real Mongo repositories (in-memory DB); only Yahoo and Groq are faked. */
-export function buildTestApp(options: { isDbReady?: () => boolean; chatRateLimitPerMin?: number } = {}) {
+export function buildTestApp(
+  options: { isDbReady?: () => boolean; chatRateLimitPerMin?: number; trustProxy?: number } = {}
+) {
   const marketData = new FakeMarketData();
   const llm = new FakeLLM();
   const chatModel = new FakeChatModel();
@@ -98,6 +100,6 @@ export function buildTestApp(options: { isDbReady?: () => boolean; chatRateLimit
     chatService,
     chatRateLimitPerMin: options.chatRateLimitPerMin,
     isDbReady: options.isDbReady
-  });
+  }, { trustProxy: options.trustProxy });
   return { app, marketData, llm, llmService, chatModel, chatService, holdingsRepo, targetsRepo, digestRepo };
 }

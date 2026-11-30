@@ -863,3 +863,20 @@ Every live what-if called the scenario tool **twice**, and one attempt failed wi
 
 **Interview angle:**
 - *"How does the chatbot show a hypothetical portfolio?"* The model calls a server-side tool, the backend runs the same analysis engine on in-memory data, and the API returns both the model's explanation and the raw scenario JSON. The UI renders the JSON as a card, so the numbers come straight from the engine and never pass through the model.
+
+---
+
+## 26. fix(api): trust one proxy hop in production so rate limits are per visitor
+
+**What changed:**
+- **`backend/src/app.ts`:** a new `trustProxy` option, which calls `app.set('trust proxy', n)`.
+- **`backend/src/server.ts`:** `trustProxy: 1` when `NODE_ENV=production`.
+- **`tests/api/chat.api.test.ts`:** two visitors behind a proxy (different `X-Forwarded-For` values) get separate rate-limit buckets.
+
+**Why:** Found while writing the deploy notes. Hosts like Render put a reverse proxy in front of the app. Without `trust proxy`, `req.ip` is the **proxy's** address for every request, so all visitors would share one chat rate-limit bucket of 20 per minute for *everyone* combined.
+
+**Concepts:**
+- **`X-Forwarded-For`.** A proxy appends the client's IP to this header. Express only believes it when told how many proxy hops to trust. Trusting it blindly (`true`) would let any client spoof its IP by sending the header itself. `1` trusts exactly the host's own proxy.
+- **Find deployment bugs before deploying.** Thinking through "what does `req.ip` look like in production?" caught this without a live deploy, and a test now pins it.
+
+**How to verify:** `cd backend && npx vitest run tests/api/chat.api.test.ts`.

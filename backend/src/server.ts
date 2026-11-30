@@ -56,6 +56,8 @@ async function main() {
 
   const app = createApp(deps, {
     corsOrigin: config.nodeEnv === 'production' ? undefined : config.corsOrigin,
+    // Hosted behind one reverse proxy in production (Render etc.): use the real client IP.
+    trustProxy: config.nodeEnv === 'production' ? 1 : undefined,
     staticDir: path.resolve(__dirname, '../../frontend/dist')
   });
 
