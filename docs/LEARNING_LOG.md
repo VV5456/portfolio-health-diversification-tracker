@@ -572,3 +572,28 @@ The backend already returned this information (commit 6). This commit makes it v
 
 **Interview angle:**
 - *"How do I run your project?"* `npm run install:all`, then `npm run db:up`, `npm run seed`, `npm run dev`, and open localhost:3000. That's four commands and no cloud account.
+
+---
+
+## 18. docs: MERN README and deployment guide (Atlas + Render)
+
+**What changed:**
+- **`README.md`:** rewritten for MERN. It covers features, a 5-command quick start, scripts, env vars, architecture, the API table, testing and doc links.
+- **`docs/DEPLOY.md`:** a step-by-step deploy to MongoDB Atlas (M0) and Render (one web service).
+- Earlier docs commits rewrote `architecture.md`, `api-contract.md` and `database.md`, added ADR-9 to ADR-12 and updated `AGENTS.md`.
+
+**Why:** "Deploy-ready" was a requirement. The app now runs as one Node process serving the API and UI, and the docs say exactly how to put it online without touching code.
+
+**Verified:** the Render build command was run locally with `NODE_ENV=production` (`npm --prefix backend ci --include=dev && npm --prefix frontend ci --include=dev && npm run build`), and it produced `backend/dist/server.js` and `frontend/dist/index.html`.
+
+**Concepts:**
+- **`NODE_ENV=production` skips devDependencies.** Hosts set it during the build, so `npm ci` wouldn't install `typescript` or `vite`, and `tsc` would be "not recognized". `--include=dev` installs them for the build step. An alternative is moving build tools into `dependencies`.
+- **Twelve-factor config.** The same build runs everywhere, and only environment variables change between machines: `MONGODB_URI`, `GROQ_API_KEY`, `PORT`. Hosts inject `PORT`, which is why the app never hard-codes it.
+- **Health checks.** Render polls `/api/health` and restarts the instance on failures. That's why it returns 503 when Mongo is disconnected.
+- **Free-tier sleep vs in-process cron.** A sleeping web service can't fire node-cron. The options are an always-on instance, a platform cron job running `npm run digest`, or a pinger. This is the "where does scheduled work run?" question that EventBridge answered on AWS.
+- **Atlas network access `0.0.0.0/0`.** Free PaaS hosts have no fixed egress IP. It's acceptable with a strong DB password and TLS (`mongodb+srv` uses TLS by default). Production setups use VPC peering or private endpoints.
+
+**Lesson from this step (Windows):** `npm ci` failed with `EPERM unlink rollup.win32-x64-msvc.node`. Orphaned Vite and esbuild processes from earlier test runs still had the file open. Killing only the process *listening on the port* left its parent `npx` wrapper and the esbuild service alive. The fix was to stop the whole process tree (`taskkill /T /F /PID <parent>`). On Windows, an open file can't be deleted.
+
+**Interview angle:**
+- *"How would you deploy this?"* Build once (`tsc` plus `vite build`), run `node dist/server.js` on any Node host, and point `MONGODB_URI` at Atlas. Express serves the SPA, so it's one service, one URL and no CORS. Secrets live in the host's env settings.
