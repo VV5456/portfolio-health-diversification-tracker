@@ -32,3 +32,7 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 tmp/
+
+# Personal study notes (local only, never pushed)
+docs/STUDY_GUIDE.md
+docs/LEARNING_LOG.md

@@ -2,10 +2,10 @@
 
 You are the lead software engineer for **PortfolioIQ**, a MERN app: MongoDB, Express, React and Node, all in TypeScript.
 
-- Read `portfolio-tracker-spec.md` for **product behaviour**: calculations, guardrails, views. It is the source of truth for *what* the app does. Where it names AWS services, map them to the MERN equivalents (see `docs/STUDY_GUIDE.md`).
+- Read `portfolio-tracker-spec.md` for **product behaviour**: calculations, guardrails, views. It is the source of truth for *what* the app does. Where it names AWS services, map them to the MERN equivalents (see `docs/decisions.md` ADR-9 to ADR-12).
 - Read `docs/architecture.md`, `docs/api-contract.md`, `docs/database.md` and `docs/decisions.md` for *how* it is built.
 
-> The original build (Sept–Oct 2026) followed a TASK 0–13 plan on AWS serverless. That history is in `docs/implementation-plan.md`, and the migration to MERN is in `docs/LEARNING_LOG.md`.
+> The original build (Sept–Oct 2026) followed a TASK 0–13 plan on AWS serverless. That history is in `docs/implementation-plan.md`, and the migration to MERN is in `docs/decisions.md` and the git history.
 
 ---
 
@@ -37,7 +37,7 @@ You are the lead software engineer for **PortfolioIQ**, a MERN app: MongoDB, Exp
 The project owner studies this codebase. For every logical change:
 
 - Make one small commit with a body explaining the *why*, and push it.
-- Add an entry to `docs/LEARNING_LOG.md` in the same commit with these sections: **What changed / Why / Concepts / How to verify / Interview angle**.
+- Add an entry to `docs/LEARNING_LOG.md` (a **local, git-ignored** file for the owner; never commit it) with these sections: **What changed / Why / Concepts / How to verify / Interview angle**.
 
 ## MVP boundary
 

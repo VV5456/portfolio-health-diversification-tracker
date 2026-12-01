@@ -1,6 +1,6 @@
 # Portfolio Health & Diversification Tracker
 
-> **Stack note (Nov 2026):** The product behaviour in this spec still applies: calculations, guardrails, views and the demo requirements. The **implementation stack changed**: AWS Lambda / API Gateway / DynamoDB / Bedrock / EventBridge became **Express / MongoDB / Groq / node-cron**. Where this document names AWS services, read them as their MERN equivalents in `docs/STUDY_GUIDE.md` (AWS → MERN mapping) and `docs/decisions.md` ADR-9 to ADR-12.
+> **Stack note (Nov 2026):** The product behaviour in this spec still applies: calculations, guardrails, views and the demo requirements. The **implementation stack changed**: AWS Lambda / API Gateway / DynamoDB / Bedrock / EventBridge became **Express / MongoDB / Groq / node-cron**. Where this document names AWS services, read them as their MERN equivalents described in `docs/decisions.md` ADR-9 to ADR-12.
 
 ### Full Project Specification — Architecture, Data, Code, and Deployment
 

@@ -1,6 +1,6 @@
 # Project Implementation Plan
 
-> **Historical document.** This was the plan for the original AWS serverless build (TASK 0–13). The project was migrated to MERN in Nov 2026. For the current design see `architecture.md` and `decisions.md` (ADR-9 to ADR-12). For the migration itself, commit by commit, see `LEARNING_LOG.md`.
+> **Historical document.** This was the plan for the original AWS serverless build (TASK 0–13). The project was migrated to MERN in Nov 2026. For the current design see `architecture.md` and `decisions.md` (ADR-9 to ADR-12). For the migration itself, see the git history.
 
 ## 1. Executive Summary & Proposed Stack
 This implementation plan breaks down the development of the **Portfolio Health & Diversification Tracker** into strictly isolated, incremental tasks (TASK 0 to TASK 13) as specified in `AGENTS.md`.

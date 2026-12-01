@@ -1,6 +1,6 @@
 # System Architecture (MERN)
 
-> The original serverless AWS design (API Gateway + 7 Lambdas + DynamoDB + Bedrock + EventBridge) was migrated to MERN in Nov 2026. See [decisions.md](decisions.md) ADR-9 to ADR-12 for why, and [STUDY_GUIDE.md](STUDY_GUIDE.md) for the AWS → MERN mapping.
+> The original serverless AWS design (API Gateway + 7 Lambdas + DynamoDB + Bedrock + EventBridge) was migrated to MERN in Nov 2026. See [decisions.md](decisions.md) ADR-9 to ADR-12 for why and for the AWS → MERN mapping.
 
 ## 1. Overview
 

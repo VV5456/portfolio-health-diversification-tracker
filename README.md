@@ -17,7 +17,7 @@ There's also an **AI assistant** that answers questions about the portfolio and 
 - LLMs: Groq, failing over to Google Gemini
 - Resend for email, Yahoo Finance for prices
 
-> The project was first built on AWS serverless (API Gateway, 7 Lambdas, DynamoDB, Bedrock), migrated to MERN in Nov 2026, then made multi-user for public deployment. Every step is explained in [`docs/LEARNING_LOG.md`](docs/LEARNING_LOG.md).
+> The project was first built on AWS serverless (API Gateway, 7 Lambdas, DynamoDB, Bedrock), migrated to MERN in Nov 2026, then made multi-user for public deployment. The reasoning behind each step is in [`docs/decisions.md`](docs/decisions.md).
 
 ---
 
@@ -151,7 +151,7 @@ npm test     # 370 tests, 28 files, no network
   - IST day boundaries
   - summary cache hits, invalidation, TTL and request coalescing
 - **AI:** provider failover and cooldowns, the guardrails, the tool loop with a scripted model, and the what-if engine.
-- **Mutation-checked:** key tests were verified by deliberately breaking the code and confirming they fail. Each phase was also verified end to end in Chrome against the production build. Results are in the learning log.
+- **Mutation-checked:** key tests were verified by deliberately breaking the code and confirming they fail. Each phase was also verified end to end in Chrome against the production build.
 
 ## Deployment
 
@@ -161,8 +161,6 @@ One Node service plus MongoDB Atlas, Resend, and Groq/Gemini keys. Step by step,
 
 | Doc | Contents |
 |---|---|
-| [`docs/STUDY_GUIDE.md`](docs/STUDY_GUIDE.md) | Start here. Request traces, the auth flow, resume claims, interview Q&A |
-| [`docs/LEARNING_LOG.md`](docs/LEARNING_LOG.md) | Every change: what, why, concepts, how it was verified |
 | [`docs/architecture.md`](docs/architecture.md) | Components, request flows, failure behaviour |
 | [`docs/api-contract.md`](docs/api-contract.md) | Endpoints, payloads, error codes, limits |
 | [`docs/database.md`](docs/database.md) | Collections, indexes, TTLs |
