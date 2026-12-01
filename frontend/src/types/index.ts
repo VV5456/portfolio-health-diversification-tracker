@@ -115,3 +115,11 @@ export interface ChatResponse {
   /** The user's daily AI-question allowance after this answer. */
   quota?: { limit: number; remaining: number; resetsAt: string };
 }
+
+/** The logged-in account (never contains the password or tokens). */
+export interface User {
+  id: string;
+  email: string;
+  emailVerified: boolean;
+  createdAt: string;
+}

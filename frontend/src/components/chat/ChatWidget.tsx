@@ -31,7 +31,12 @@ let nextId = 1;
  * The conversation lives only in this component's state (cleared on refresh). It is
  * read-only: it can explain and simulate, never change saved holdings.
  */
-export const ChatWidget: React.FC = () => {
+export interface ChatWidgetProps {
+  /** Unverified accounts can see the assistant but not use it (the server would answer 403). */
+  locked?: boolean;
+}
+
+export const ChatWidget: React.FC<ChatWidgetProps> = ({ locked = false }) => {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [input, setInput] = useState('');
@@ -56,6 +61,7 @@ export const ChatWidget: React.FC = () => {
   }, []);
 
   const send = async (text: string) => {
+    if (locked) return; // the panel explains why; the server would refuse anyway
     const content = text.trim().slice(0, MAX_CHARS);
     if (!content || sending) return;
 
@@ -217,6 +223,12 @@ export const ChatWidget: React.FC = () => {
           </div>
 
           {/* Composer */}
+          {locked ? (
+            <p className="border-t border-slate-800 bg-slate-900 p-4 text-xs text-amber-200" role="status">
+              Confirm your email address to use the AI assistant. We sent you a link when you signed up; you can ask
+              for a new one from the banner on the dashboard.
+            </p>
+          ) : (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -255,6 +267,7 @@ export const ChatWidget: React.FC = () => {
               )}
             </p>
           </form>
+          )}
         </section>
       )}
     </>

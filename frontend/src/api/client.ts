@@ -6,6 +6,7 @@ import {
   SaveHoldingResponse,
   ChatMessage,
   ChatResponse,
+  User,
 } from '../types';
 
 /**
@@ -27,6 +28,16 @@ export class ApiClientError extends Error {
   }
 }
 
+/**
+ * Called when a data request comes back 401 (session expired, logged out on another device,
+ * account deleted). The AuthProvider registers it and sends the user to the login page.
+ * Auth endpoints are excluded: a wrong password on /auth/login is not "logged out".
+ */
+let unauthorizedHandler: (() => void) | null = null;
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
+}
+
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const url = `${API_BASE_URL.replace(/\/$/, '')}${endpoint}`;
   
@@ -37,7 +48,9 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   };
 
   try {
-    const response = await fetch(url, { ...options, headers });
+    // The session is an httpOnly cookie: the browser attaches it; page code never sees it.
+    const response = await fetch(url, { ...options, headers, credentials: 'include' });
+    if (response.status === 401 && !endpoint.startsWith('/auth/')) unauthorizedHandler?.();
     // A non-JSON body (e.g. the dev proxy's error page when Express is not running)
     // must not surface as a cryptic "Unexpected token <" parse error.
     const data = await response.json().catch(() => null);
@@ -68,6 +81,27 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     throw new ApiClientError('Cannot reach the PortfolioIQ API. Check that the backend is running.', 'NETWORK_ERROR');
   }
 }
+
+const post = <T>(endpoint: string, body?: unknown) =>
+  request<T>(endpoint, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
+
+/** Accounts. The session cookie is set and cleared by the server. */
+export const authApi = {
+  me: async (): Promise<User> => (await request<{ user: User }>('/auth/me', { method: 'GET' })).user,
+  signup: async (email: string, password: string): Promise<User> =>
+    (await post<{ user: User }>('/auth/signup', { email, password })).user,
+  login: async (email: string, password: string): Promise<User> =>
+    (await post<{ user: User }>('/auth/login', { email, password })).user,
+  logout: () => post<{ status: string }>('/auth/logout'),
+  logoutAll: () => post<{ status: string }>('/auth/logout-all'),
+  verifyEmail: async (token: string): Promise<User> => (await post<{ user: User }>('/auth/verify-email', { token })).user,
+  resendVerification: () => post<{ status: string; alreadyVerified?: boolean }>('/auth/resend-verification'),
+  forgotPassword: (email: string) => post<{ status: string; message: string }>('/auth/forgot-password', { email }),
+  resetPassword: async (token: string, password: string): Promise<User> =>
+    (await post<{ user: User }>('/auth/reset-password', { token, password })).user,
+  deleteAccount: (password: string) =>
+    request<{ status: string; message: string }>('/auth/me', { method: 'DELETE', body: JSON.stringify({ password }) }),
+};
 
 export const api = {
   /**

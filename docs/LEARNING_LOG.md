@@ -1240,3 +1240,44 @@ The rule from now on is **a real end-to-end test after every phase**: the browse
 
 **Interview angle:**
 - *"How does account deletion work?"* The user re-enters their password, and the endpoint is rate-limited. Then every per-user collection is deleted and the user record last, so a partial failure is retryable. A test checks the deletion list against every Mongoose model that has a `userId`, so new collections can't be missed.
+
+---
+
+## 35. feat(frontend): accounts in the UI, with routing, auth pages and an account menu (phase G)
+
+**What changed:**
+- **`react-router-dom`**. `App.tsx` is now the router: `/` (protected dashboard), `/login`, `/signup`, `/verify-email`, `/forgot-password`, `/reset-password`, `/privacy` and `/terms`. The old `App` became `pages/DashboardPage.tsx`, keyed by user id so switching accounts starts clean.
+- **`AuthContext`** loads `/api/auth/me` on start and exposes `login`, `signup`, `logout`, `logoutEverywhere` and `deleteAccount`. `RequireAuth` sends logged-out visitors to `/login?next=…`, and `GuestOnly` keeps logged-in users off the login and sign-up pages. `next` only accepts same-site paths, so it can't be used as an open redirect.
+- **API client:** `credentials: 'include'` and a global **401 hook**. Any data request that returns 401 (expired session, logged out on another device, account deleted) logs the UI out and shows the login page. `/auth/*` is excluded, because a wrong password isn't a logout.
+- **Pages:** log in, sign up (10-character hint, Terms and Privacy notice), verify email (runs once: a ref guards against React StrictMode's double effect, since the token works only once), forgot password (always the generic message), reset password (passwords must match; afterwards the user is logged in), and Privacy and Terms.
+  - The Privacy page names every processor (Groq, Google Gemini and its free-tier data use, Yahoo, Resend) and explains deletion.
+  - The Terms page says "not investment advice, not a SEBI-registered adviser".
+- **Dashboard:**
+  - An **account menu** with the email and its verified status, plus "Log out", "Log out on all devices", and "Delete account…" (a password dialog).
+  - A **verify-email banner** with "Resend link" and "I've confirmed it".
+  - The **chat is locked** with an explanation until the email is verified.
+  - Privacy and Terms links in the footer.
+
+**E2E in Chrome** (production build served by Express, real MongoDB, live Groq, everything clicked through the real UI):
+1. Opening `/` logged out redirected to `/login?next=/`.
+2. **Sign up** through the form opened the empty dashboard with the banner and the account menu.
+3. Adding TCS through the form gave a live price and an AI summary. The chat was locked with an explanation.
+4. Opening the **emailed verify link** said "Your email is confirmed". On the dashboard the banner was gone and the chat answered ("You own 10 shares of TCS…", "29 AI questions left today").
+5. **Log out** from the menu went to the login page. **Forgot password** gave the generic message.
+6. The **emailed reset link** rejected a mismatched pair client-side, then accepted the new password and logged the user into the dashboard with their data intact.
+7. **Revoked elsewhere:** `logout-all` was called behind the UI's back, then Refresh sent the app back to the login page through the 401 hook.
+8. Login with the **old** password gave "Incorrect email or password". The new password worked.
+9. **Delete account** with a wrong password showed "Incorrect password. Your account was not deleted." and the user stayed logged in. The right password returned the app to login. In the database the user and all their data were gone, and `default-user` was intact.
+10. No console errors. The Privacy page rendered.
+
+**Bugs found and fixed during the E2E:**
+- **The delete-account dialog was trapped inside the header.** The header uses `backdrop-blur`, and an element with a `backdrop-filter` becomes the **containing block for `position: fixed` descendants**, so the "full-screen" overlay rendered clipped inside the header. Fixed by rendering the dialog through a React **portal** into `document.body`.
+- The chat's suggestion chips could still be clicked while the chat was locked. `send()` now does nothing when locked.
+
+**Not automated:** the frontend has no unit-test framework. The UI was verified by the E2E above, and every behaviour it relies on is covered by the backend API tests.
+
+**Concepts:**
+- **Route guards** (`RequireAuth`, `GuestOnly`) and a "checking session" state (`user === undefined`). Without that state, a logged-in user's refresh would flash the login page.
+- **Central 401 handling.** One hook in the API client handles a session that ends for any reason, so no per-page code is needed.
+- **Open redirects.** A `?next=` parameter must only accept local paths, or attackers can bounce users from your login page to a phishing site.
+- **The CSS containing-block trap.** `transform`, `filter` and `backdrop-filter` on an ancestor change what `position: fixed` is relative to. Portals avoid it.

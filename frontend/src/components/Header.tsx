@@ -1,6 +1,7 @@
 import React from 'react';
 import { RefreshCw, Activity, ShieldCheck } from 'lucide-react';
 import { formatTime } from '../utils/formatters';
+import { AccountMenu } from './account/AccountMenu';
 
 interface HeaderProps {
   onRefresh: () => void;
@@ -72,6 +73,7 @@ export const Header: React.FC<HeaderProps> = ({
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-emerald-400' : 'text-slate-300'}`} />
               <span>{isLoading ? 'Refreshing...' : 'Refresh'}</span>
             </button>
+            <AccountMenu />
           </div>
         </div>
       </div>
