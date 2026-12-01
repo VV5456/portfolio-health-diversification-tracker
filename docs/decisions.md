@@ -157,6 +157,34 @@
 
 ---
 
+### ADR-14: Multi-user accounts with our own JWT-in-cookie auth
+* **Status:** Accepted (Nov 2026). Supersedes the single-user `default-user` model.
+* **Context:** The app was going to real public users, who need private portfolios. The options were a hosted identity provider (Auth0, Clerk, Cognito) or our own email-and-password auth.
+* **Decision:** Own auth.
+  * **Passwords:** bcrypt at cost 12, from 10 characters up to the 72-byte bcrypt limit. Login always runs one bcrypt comparison, so timing doesn't reveal accounts.
+  * **Sessions:** an HS256 JWT `{sub, v: tokenVersion}`, pinned algorithm, 7 days, in an **httpOnly, SameSite=Lax, Secure** cookie and never in localStorage. `requireAuth` loads the user on every request, so bumping `tokenVersion` (log out everywhere, password reset) or deleting the account takes effect immediately.
+  * **Email ownership:** single-use 256-bit tokens, stored only as SHA-256, consumed atomically. Verification links last 24 h and reset links 1 h. Sent with Resend, or printed to the console in development.
+  * **Data isolation:** `router.use(requireAuth)` protects every data route by default. The user id comes **only** from the session, never from the URL, the body, or LLM tool arguments.
+  * **Abuse limits:** per-IP limits on account endpoints, one email of each kind per account per minute, and password re-entry to delete an account.
+  * **Fail fast:** production refuses to start without a strong `JWT_SECRET`, Resend, and an https `APP_BASE_URL`.
+* **Consequences:** No vendor lock-in or per-user cost, and every security property is visible and tested. We own password storage and its risks, so there's no MFA or social login yet; a provider would be the way to add those later. The per-minute limits are in memory, so a single instance is assumed.
+
+---
+
+### ADR-15: Protect the shared AI quota (failover chain, per-user limits, summary cache)
+* **Status:** Accepted (Nov 2026). Extends ADR-10, since Groq is no longer the only provider.
+* **Context:** Every user shares the same free-tier LLM quotas. Groq limits are per **account and model** (about 8k tokens a minute and 1,000 requests a day), so extra keys add no capacity. Without protection, one user or script could make the AI unusable for everyone, and every dashboard load cost an LLM call.
+* **Decision:**
+  * **Provider-agnostic adapter.** `OpenAICompatibleAdapter` with Groq and Gemini presets, behind a **`FailoverProvider`**. It tries the next provider on rate limits, timeouts, 5xx or auth errors, with cooldowns (`retry-after` for rate limits, 5 min for auth failures). The chains are configured by `LLM_SUMMARY_CHAIN` / `LLM_CHAT_CHAIN`.
+  * **Chat limits.** Verified emails only. A per-**user** per-minute limit. An atomic per-user **daily allowance** in a TTL-indexed `usage` collection, refunded when the AI couldn't answer.
+  * **Summary cache.** `CachedSummaryService` behind a `SummaryExplainer` interface.
+    * The key is a hash of the user's holdings and targets, so it invalidates itself on edits and ignores price ticks.
+    * Entries live 30 minutes. Only AI answers are cached, never fallbacks, and concurrent misses are coalesced.
+  * The summary **prompt is generated from the validator's banned-word list**, so the model is told about every word that would get its answer rejected.
+* **Consequences:** Capacity is roughly the sum of all models in the chain. Abuse is bounded per account. Dashboard loads mostly cost no LLM call. The summary text can be up to 30 minutes older than the live numbers, which is why the card says when it was written. Gemini's free tier may use prompts for training, and the Privacy page discloses that.
+
+---
+
 ## 2. Specification Mandated vs. Proposed Decisions Matrix
 
 | Topic | Specification Requirement | Proposed Implementation Detail |

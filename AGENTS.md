@@ -20,10 +20,11 @@ You are the lead software engineer for **PortfolioIQ**, a MERN app: MongoDB, Exp
 7. Never hardcode secrets. All configuration goes through `backend/src/config/env.ts` and is documented in the `.env.example` files.
 8. Never expose API keys to the frontend. Only `VITE_*` variables reach the browser, and they must never contain secrets.
 9. Every backend feature needs tests (Vitest). Use real repositories on `mongodb-memory-server` and supertest for API tests, and fake only external services (Yahoo, Groq).
-10. **Never let the LLM give investment advice.** Every model output goes through `validateLLMOutput` (banned terms plus 2–4 sentences). On failure, use the deterministic fallback. The LLM receives computed analysis only, never raw holdings.
-11. Keep the prompt structure in `backend/src/services/llmPrompt.ts`. LLM providers are swapped through the `LLMProvider` interface (currently `GroqAdapter`).
-12. External failures degrade, they don't crash. A missing price or LLM must not fail the whole request (see ADR-12).
-13. Before every commit: run `npm test` and `npm run build`, and confirm that `.env` files are **not** staged.
+10. **Every data route is per user.** Take the user id only from the session (`currentUserId(req)`), never from the URL, the body, or LLM tool arguments. A new per-user collection must be added to `USER_DATA_MODELS` (account deletion).
+11. **Never let the LLM give investment advice.** Every model output goes through `validateLLMOutput` (banned terms plus 2–4 sentences). On failure, use the deterministic fallback. The LLM receives computed analysis only, never raw holdings.
+12. Keep the prompt structure in `backend/src/services/llmPrompt.ts`. LLM providers are configured as failover chains (`LLM_SUMMARY_CHAIN` / `LLM_CHAT_CHAIN`) of `OpenAICompatibleAdapter` presets (Groq, Gemini). Summaries go through `CachedSummaryService`.
+13. External failures degrade, they don't crash. A missing price or LLM must not fail the whole request (see ADR-12).
+14. Before every commit: run `npm test` and `npm run build`, and confirm that `.env` files are **not** staged.
 
 ## After each change, report
 
@@ -50,10 +51,12 @@ The **in-scope features** are:
 - target allocation and drift
 - guardrailed AI summary
 - weekly digest snapshots
+- the "Ask PortfolioIQ" chat assistant (information only)
+- multi-user accounts: email/password, verification, password reset, account deletion, per-user quotas
 
 The following are **future work**, to be built only when asked:
 
-- multi-user authentication
+- MFA or social login
 - digest email delivery
 - historical charts
 - multiple portfolios

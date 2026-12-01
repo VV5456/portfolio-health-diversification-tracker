@@ -12,7 +12,7 @@ All timestamps are stored as ISO-8601 strings, so the JSON API shape is identica
 
 | Field | Type | Notes |
 |---|---|---|
-| `userId` | string, required | `"default-user"` (single-tenant) |
+| `userId` | string, required | The owning account's id (`users._id` as a string). Legacy single-user data used `"default-user"` until it's migrated |
 | `stockSymbol` | string, required | NSE ticker, upper-case |
 | `quantity` | number, required, > 0 | |
 | `avgBuyPrice` | number, required, > 0 | INR |
@@ -43,6 +43,27 @@ The price-cache write uses `updateOne` **without upsert**, so a cache write can 
 Each document is an immutable weekly snapshot of the analysis. It holds `userId`, `generatedAt`, `holdingsCount` and the totals, plus `sectorBreakdown`, `concentration` and `targetDrift` (stored as Mixed), `aiSummary`, `aiSummarySource` and `unpricedSymbols`.
 
 **Index:** `{ userId: 1, generatedAt: -1 }` serves "latest N digests for a user", covering both the filter and the sort.
+
+### `users` (`models/User.ts`)
+
+| Field | Notes |
+|---|---|
+| `email` | Lower-cased, **unique** |
+| `passwordHash` | bcrypt (cost 12). Never returned by the API |
+| `emailVerified` | Required for the AI chat |
+| `tokenVersion` | Carried in every session JWT. Bumping it revokes all sessions |
+| `emailVerifyTokenHash` / `emailVerifyExpiresAt`, `passwordResetTokenHash` / `passwordResetExpiresAt` | SHA-256 of single-use emailed tokens. Sparse indexes |
+| `createdAt`, `updatedAt` | Mongoose timestamps |
+
+### `usage` (`models/Usage.ts`)
+
+`{ userId, day: "YYYY-MM-DD" (IST), chatCount, expireAt }`. The index on `{userId, day}` is unique, and there's a **TTL index** on `expireAt`, so old days delete themselves. The count is changed with an atomic `$inc`.
+
+### `summaries` (`models/SummaryCache.ts`)
+
+`{ userId (unique), fingerprint, summary, generatedAt, expireAt }`. This is the latest validated AI summary per user. `fingerprint` is the SHA-256 of the holdings (symbol, quantity, average price) and the targets. There's a **TTL index** on `expireAt` (30 minutes).
+
+**Account deletion** removes the user's documents from every collection that has a `userId` field. A test checks the deletion list against all registered models.
 
 ## Why these choices
 

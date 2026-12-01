@@ -84,6 +84,27 @@ It is a single-user app. Every request acts on `DEFAULT_USER_ID = "default-user"
 4. `validateChatReply()` blocks advisory patterns, and a blocked reply is replaced by a standard refusal. If the provider fails, the user gets a friendly fallback. A 429 is retried once when `retry-after` is 12 s or less.
 5. The response is `{ reply, source, scenario?, toolsUsed }`. The UI renders `scenario` as a card directly from the engine's JSON.
 
+## 3c. Accounts and per-user data
+
+```
+browser ──POST /api/auth/login──► bcrypt compare ──► Set-Cookie: piq_session=<JWT {sub, v}> (httpOnly, SameSite=Lax, Secure)
+browser ──GET /api/holdings (cookie sent automatically)──► requireAuth: verify JWT (HS256 pinned) → load user → v == tokenVersion?
+                                                         └► controller: currentUserId(req) → repository queries filtered by that id
+```
+
+- **Router-wide auth:** `router.use(requireAuth)` comes after `/health` and `/auth`, so new routes are protected by default.
+- **Where the user id comes from:** the session only, never the URL, the body, or the chatbot's tool arguments.
+- **Emailed links:** verification (24 h) and reset (1 h) tokens are single-use, stored only as SHA-256, and consumed with an atomic `findOneAndUpdate`. A reset bumps `tokenVersion`.
+- **The frontend:** `AuthContext` plus route guards. One 401 hook in the API client returns any revoked or expired session to `/login`.
+- **Account deletion:** password re-entry, then every per-user collection, with the user record removed last.
+
+## 3d. Shared AI capacity
+
+- **LLM calls:** they go through `FailoverProvider` (Groq models, then Gemini) with cooldowns.
+- **Chat:** verified users only. A per-user per-minute limit, plus a per-user daily allowance (atomic `$inc` in `usage`, refunded on AI failure).
+- **Dashboard summaries:** they go through `CachedSummaryService`. The cache key is the hash of the holdings and targets, entries last 30 minutes, and concurrent misses are coalesced.
+- **Weekly digest:** `runDigestForAllUsers()` covers every verified user with holdings, two at a time, isolating failures per user.
+
 ## 4. Failure behaviour
 
 | Failure | Behaviour |

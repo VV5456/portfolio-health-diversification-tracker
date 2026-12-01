@@ -1305,3 +1305,22 @@ The rule from now on is **a real end-to-end test after every phase**: the browse
 **Concepts:**
 - **Data migrations should be idempotent, conservative and previewable.** It should be safe to re-run, it shouldn't destroy what's already there, and it needs a dry run.
 - **Separate logic from the CLI.** `if (require.main === module)` runs `main()` only when executed as a script, so tests can import the function.
+
+---
+
+## 37. docs: deployment guide, ADRs and README for the multi-user app (phase I)
+
+**What changed:**
+- `docs/DEPLOY.md` is rewritten for public users:
+  - what you need (a domain for Resend, an always-on Render instance, Atlas, the keys)
+  - Resend domain verification
+  - every production env var, marking the ones that **stop the server from starting** if missing
+  - a **first-deploy checklist**, including the one-time `migrate:assign-default`
+  - notes on the shared AI capacity, Gemini's free-tier data use, single-instance cron, and backups
+- `docs/decisions.md`: **ADR-14** (own JWT-in-cookie auth, and why not a hosted provider) and **ADR-15** (failover chain, per-user limits, summary cache).
+- `README.md` is rewritten: multi-user features, a quick start where you "create an account; the verify link is printed in the API terminal", the new config, an architecture diagram with auth and the quota layers, an API table with the auth column, and **370 tests in 28 files**.
+- `docs/architecture.md` (accounts and shared-AI sections), `docs/database.md` (`users`, `usage`, `summaries`, account deletion), `docs/STUDY_GUIDE.md` (multi-user Q&A, an updated resume bullet and counts), and `AGENTS.md` (the per-user data rule; multi-user is now in scope).
+
+**Why:** The code is ready for public users. The docs now say how to run it safely, and why it's built this way.
+
+**Interview angle:** *"Walk me through deploying it."* One Node service on an always-on instance plus Atlas. Resend needs a verified domain. Production refuses to boot without a strong JWT secret, Resend, or an https base URL. After the first deploy: sign up, verify, run the one-time migration, then check isolation with a second account.

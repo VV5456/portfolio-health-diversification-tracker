@@ -1,78 +1,118 @@
-# Deploying PortfolioIQ
+# Deploying PortfolioIQ (multi-user)
 
-The production shape is **one Node web service plus one MongoDB database**. Express serves both `/api` and the built React app from the same origin, so there's no CORS and no second service. This guide uses **MongoDB Atlas (free M0)** and **Render (free web service)**. Any Node host works the same way: Railway, Fly.io or a VPS.
+The production shape is **one Node web service plus one MongoDB database**. Express serves both `/api` and the built React app from the same origin, so there's no CORS and the session cookie just works. You also need:
+- an email sender (**Resend**)
+- AI keys (**Groq**, plus **Gemini** as the fallback)
 
-> Nothing is deployed yet. These steps are written so a deploy takes about 15 minutes when you want one.
+This guide uses **Render** and **MongoDB Atlas**. Any Node host works the same way.
+
+> Nothing is deployed yet. Allow about an hour the first time, most of it waiting for DNS while Resend verifies your domain.
+
+## 0. What you need
+
+| Thing | Why | Cost |
+|---|---|---|
+| A domain you own (e.g. `portfolioiq.yourname.dev`) | Resend only sends to *other people's* inboxes from a verified domain | ~₹800/year |
+| Render **paid** web service (Starter) | Public users plus the weekly cron job need an always-on process. Free instances sleep and miss the digest. | ~$7/month |
+| MongoDB Atlas M0 | Database | Free |
+| Resend | Verification and password-reset emails | Free tier (3,000/month) |
+| Groq API key | Primary LLM | Free tier |
+| Gemini API key | Fallback LLM | Free tier (see the privacy note) |
 
 ## 1. MongoDB Atlas
 
-1. Create a free account at https://www.mongodb.com/cloud/atlas, then **Create cluster** and choose **M0 Free**. Pick the region nearest your host, for example AWS Mumbai `ap-south-1`.
-2. **Database Access:** add a database user with a username and a generated password, and role *Read and write to any database*.
-3. **Network Access:** add `0.0.0.0/0`. Free hosts like Render don't have fixed outbound IPs, so the password is the protection here. Use a long, random one.
-4. **Connect → Drivers:** copy the connection string and add the database name `portfolioiq`:
-   ```
-   mongodb+srv://<user>:<password>@<cluster>.mongodb.net/portfolioiq?retryWrites=true&w=majority
-   ```
-   URL-encode special characters in the password, for example `@` becomes `%40`.
+1. https://www.mongodb.com/cloud/atlas → **Create cluster** → **M0**, in a region near your host (e.g. AWS Mumbai `ap-south-1`).
+2. **Database Access:** create a user with a long generated password and the role *Read and write to any database*.
+3. **Network Access:** add `0.0.0.0/0`. Render has no fixed outbound IP, so the long password is the protection.
+4. **Connect → Drivers:** copy the string and add the database name:
+   `mongodb+srv://<user>:<password>@<cluster>.mongodb.net/portfolioiq?retryWrites=true&w=majority`
+   URL-encode special characters in the password (`@` becomes `%40`).
 
-The indexes are created automatically on first start, because `connectMongo()` runs `syncIndexes()`.
+Indexes are created automatically at startup (`syncIndexes()`). That includes the TTL indexes that expire usage counters and cached summaries.
 
-## 2. Render web service
+## 2. Resend (email)
 
-1. https://render.com → **New → Web Service**, and connect the GitHub repo.
+1. https://resend.com → sign up → **Domains → Add domain** (e.g. `portfolioiq.yourname.dev`).
+2. Add the DNS records it shows (SPF, DKIM, and optionally DMARC) at your DNS provider, and wait for **Verified**.
+3. **API Keys → Create** with *Sending access* only. That becomes `RESEND_API_KEY`.
+4. `EMAIL_FROM` = `PortfolioIQ <no-reply@portfolioiq.yourname.dev>` (on the verified domain).
+
+Until the domain is verified, Resend only delivers to your own Resend account address. That's fine for a private test, but not for users.
+
+## 3. Render web service
+
+1. https://render.com → **New → Web Service** → connect the GitHub repo → instance type **Starter** (always on).
 2. Settings:
 
 | Setting | Value |
 |---|---|
 | Root directory | *(empty: repo root)* |
-| Runtime | Node |
 | Build command | `npm --prefix backend ci --include=dev && npm --prefix frontend ci --include=dev && npm run build` |
 | Start command | `npm start` |
 | Health check path | `/api/health` |
 
-   `--include=dev` matters. Render sets `NODE_ENV=production`, which would otherwise skip installing `typescript` and `vite`, and those are needed to build.
+   `--include=dev` matters: with `NODE_ENV=production`, npm would otherwise skip `typescript` and `vite`, which the build needs.
 
-3. **Environment variables:**
+3. **Environment variables** (store keys as secrets):
 
-| Key | Value |
-|---|---|
-| `NODE_ENV` | `production` |
-| `MONGODB_URI` | the Atlas string from step 1 |
-| `GROQ_API_KEY` | your Groq key (store it as a secret) |
-| `GROQ_MODEL` | `qwen/qwen3.8-27b` (optional, dashboard summary) |
-| `GROQ_CHAT_MODEL` | `openai/gpt-oss-120b` (optional, chatbot) |
-| `CHAT_RATE_LIMIT_PER_MIN` | `20` (optional) |
-| `DIGEST_TIMEZONE` | `Asia/Kolkata` (optional) |
+| Key | Value | Required |
+|---|---|---|
+| `NODE_ENV` | `production` | yes |
+| `MONGODB_URI` | Atlas string from step 1 | yes |
+| `JWT_SECRET` | `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"` | **yes**, the server refuses to start without one of 32+ characters |
+| `APP_BASE_URL` | `https://<your domain or app>.onrender.com` | **yes**, https, used in email links |
+| `RESEND_API_KEY` | from step 2 | **yes**, the server refuses to start without it |
+| `EMAIL_FROM` | from step 2 | **yes** |
+| `GROQ_API_KEY` | Groq key | strongly recommended |
+| `GEMINI_API_KEY` | Google AI Studio key | recommended (fallback) |
+| `CHAT_DAILY_LIMIT` | `30` | optional |
+| `CHAT_RATE_LIMIT_PER_MIN` / `AUTH_RATE_LIMIT_PER_MIN` | `20` / `10` | optional |
+| `SUMMARY_CACHE_TTL_MINUTES` | `30` | optional |
+| `DIGEST_TIMEZONE` | `Asia/Kolkata` | optional |
 
-   Don't set `PORT`. Render provides it, and `config/env.ts` reads it. `CORS_ORIGIN` isn't needed either, because production is same-origin.
+   Don't set `PORT` (Render provides it) or `CORS_ORIGIN` (production is same-origin).
 
-4. Deploy, then check:
-   ```bash
-   curl https://<your-app>.onrender.com/api/health     # {"status":"ok","db":"connected"}
-   ```
-   Then open `https://<your-app>.onrender.com/`.
+4. **Custom domain** (optional): Render → Settings → Custom Domains. Set `APP_BASE_URL` to match.
 
-5. *(Optional)* Load demo data into Atlas from your machine:
-   ```bash
-   MONGODB_URI="mongodb+srv://..." npm run seed
-   ```
+## 4. First deploy checklist
 
-## 3. Things to know
+- [ ] `curl https://<app>/api/health` returns `{"status":"ok","db":"connected"}`
+- [ ] The Render log shows `[email] sending with Resend` and both `[llm] … chain:` lines
+- [ ] Sign up with your own email. The verification email arrives, and the link verifies the address.
+- [ ] Ask the chat a question (it needs the verified email)
+- [ ] Forgot password: the email arrives, and the reset logs you in
+- [ ] **Move your old single-user data** into your account (one time):
+  ```bash
+  MONGODB_URI="mongodb+srv://..." npm --prefix backend run migrate:assign-default -- --email you@example.com --dry-run
+  MONGODB_URI="mongodb+srv://..." npm --prefix backend run migrate:assign-default -- --email you@example.com
+  ```
+- [ ] Sign up a second test account and confirm it sees **none** of your data, then delete it from the account menu
 
-- **Cold starts.** Render's free tier sleeps after about 15 minutes idle, and the first request then takes around 30–60 s.
-- **The weekly digest needs the process to be awake.** node-cron runs inside the web service, so on a sleeping free instance the Monday job can be missed. Choose one of these:
-  1. Use a paid, always-on instance.
-  2. Set `ENABLE_DIGEST_CRON=false` and create a **Render Cron Job** with the same build command and the command `npm run digest`, schedule `30 3 * * 1` (03:30 UTC = 09:00 IST).
-  3. Wake the service shortly before the schedule with any uptime pinger.
-- **Scaling to more than one instance.** In-process cron would run once per instance. Use option 2 above, a single worker, or a DB lock.
-- **Secrets.** `GROQ_API_KEY` lives only in the host's environment settings, never in the repo or the frontend bundle.
-- **Chatbot throughput.** On Groq's free tier, each model allows about 8,000 tokens a minute, which is enough for a few chat questions a minute. The app retries short rate limits automatically. Beyond that, upgrade the Groq tier.
-- **Client IPs behind the host's proxy.** In production, Express trusts one proxy hop (`trust proxy = 1`), so the chat rate limit sees each visitor's real IP instead of the proxy's.
-- **Single user.** The app has no login. Anyone with the URL can edit the portfolio. Keep the URL private, or put it behind the host's basic-auth or IP allow-list, until multi-user auth exists.
+## 5. Things to know
 
-## 4. Running the production build locally
+- **Security defaults.**
+  - Sessions are httpOnly, `Secure` and `SameSite=Lax` cookies.
+  - Helmet sets CSP, HSTS and nosniff.
+  - Express trusts one proxy hop, so rate limits see real client IPs.
+  - Production refuses to start without a strong `JWT_SECRET`, Resend, and an https `APP_BASE_URL`.
+- **AI capacity is shared by all users.** Groq's free tier allows about 8k tokens a minute and 1,000 requests a day *per model*. The protections are:
+  - per-user minute and daily limits
+  - verified-only chat
+  - a 30-minute summary cache
+  - the chain fails over from Groq Qwen and gpt-oss models to Gemini
+
+  Beyond a few hundred active users, move Groq to a paid tier.
+- **Privacy.** Google's **free** Gemini tier may use prompts to improve its products. The Privacy page says so. Use a paid Gemini key, or drop `gemini` from `LLM_SUMMARY_CHAIN` / `LLM_CHAT_CHAIN`, if that's not acceptable.
+- **The weekly digest** runs in-process with node-cron (Mondays 09:00 IST) for every verified user with holdings, two at a time. Only run **one** instance. With several, use a Render Cron Job running `npm --prefix backend run digest` and set `ENABLE_DIGEST_CRON=false`.
+- **Rate-limit and quota state.** Per-minute limits are in memory (per instance). Daily quotas live in MongoDB, so they survive restarts.
+- **Backups.** Atlas M0 has no automated backups. Use `mongodump` periodically, or move to M10+ when the data matters.
+
+## 6. Running the production build locally
 
 ```bash
 npm run build
-NODE_ENV=production npm start          # http://localhost:4000 serves UI + /api
+cd backend && NODE_ENV=development APP_BASE_URL=http://localhost:4000 node dist/server.js
+# http://localhost:4000 serves UI + /api; emails are printed in this terminal
 ```
+
+`NODE_ENV=production` locally would require Resend, an https `APP_BASE_URL`, and HTTPS for the Secure cookie. That's on purpose.

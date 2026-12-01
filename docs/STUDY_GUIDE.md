@@ -16,11 +16,11 @@ Follow this with the files open. It touches almost every concept in the project.
 
 | # | Where | What happens | Concept |
 |---|---|---|---|
-| 1 | `frontend/src/App.tsx` → `loadData()` | `useEffect` on mount calls `api.getHoldings()` and `api.getTargets()` in parallel, then `api.getAnalysis()` | React effects, `Promise.all` |
+| 1 | `frontend/src/pages/DashboardPage.tsx` → `loadData()` (behind `RequireAuth`) | `useEffect` on mount calls `api.getHoldings()` and `api.getTargets()` in parallel, then `api.getAnalysis()` | React effects, `Promise.all` |
 | 2 | `frontend/src/api/client.ts` | `fetch('/api/analysis')`. The **relative** URL works in every environment, and non-JSON errors become friendly messages | same-origin, error normalization |
 | 3 | `frontend/vite.config.ts` | Dev only: Vite on `:3000` **proxies** `/api` to Express on `:4000`. In production Express serves the React build, so there's no proxy and no CORS | dev proxy, CORS |
 | 4 | `backend/src/app.ts` | The middleware pipeline: `cors` (dev) → `express.json()` → `/api` router → 404 → static SPA → `errorHandler` | Express middleware order |
-| 5 | `backend/src/routes/index.ts` | `router.get('/analysis', analysis.get)` | routing |
+| 5 | `backend/src/routes/index.ts` | `router.use(requireAuth)` checks the session cookie (JWT, then user, then `tokenVersion`), then `router.get('/analysis', analysis.get)` | auth middleware, routing |
 | 6 | `backend/src/controllers/analysisController.ts` | A thin controller that calls the engine with **injected** dependencies | dependency injection |
 | 7 | `backend/src/engine/computeAnalysis.ts` | Reads holdings and targets through **repository interfaces**, in parallel | repository pattern |
 | 8 | `backend/src/repositories/holdingsRepository.ts` | `HoldingModel.find({userId}, {_id:0}).sort().lean()` | Mongoose queries, `.lean()`, projection |
@@ -67,12 +67,12 @@ If anything throws unexpectedly, Express 5 forwards the error to `middleware/err
 | "LLM turns risk data into 2–4 sentence summaries" | `llmService.explain`, `llmPrompt.ts`, `groqAdapter.ts`. Live output is quoted in LEARNING_LOG entry 11 |
 | "Guardrail blocks advisory terms; failures are replaced by a rule-based summary" | `llmValidator.ts` (banned terms + sentence count), `llmFallback.ts`. Tests in `tests/services/llmService.test.ts` and the API test "falls back when the LLM output contains advice" |
 | "REST endpoints" | 6 core endpoints (`GET/POST /holdings`, `DELETE /holdings/:symbol`, `GET/POST /targets`, `GET /analysis`) plus `GET /digests` and `GET /health` |
-| "MongoDB collections" | `holdings`, `targetallocations`, `digests` |
+| "MongoDB collections" | `users`, `holdings`, `targetallocations`, `digests`, `usage` (TTL), `summaries` (TTL) |
 | "Concentration risk (top-1/top-3, low/moderate/high) and sector drift" | `computeAnalysis.ts`, steps 5 and 6 |
 | "~50 mapped NSE stocks" | **58** symbols, 19 sectors, in `config/sector-mapping.json`, all checked against Yahoo |
 | "Usable during market-data failures via cached prices" | `resolvePrice` + `lastKnownPrice`. Failure drill in `e2e-report.md` |
 | "Weekly automated analysis" | `jobs/weeklyDigest.ts`, `npm run digest` |
-| "Tests passing" | **230/230 across 18 test files** (`npm test`) |
+| "Tests passing" | **370/370 across 28 test files** (`npm test`) |
 | "Chatbot over the portfolio" | `services/chat/*`, `POST /api/chat`, `components/chat/*`. What-ifs reuse `computeAnalysis` via in-memory repositories |
 
 **Suggested resume bullets (MERN version):**
@@ -80,7 +80,7 @@ If anything throws unexpectedly, Express 5 forwards the error to `middleware/err
 - Built **PortfolioIQ**, a MERN + TypeScript risk-analytics app (Express 5, MongoDB/Mongoose, React). It computes concentration (top-1/top-3 weights rated low/moderate/high), sector breakdown across **58 mapped NSE stocks**, and target drift, exposed through REST APIs.
 - Integrated an LLM (**Groq**, OpenAI-compatible API) that turns computed risk metrics into 2–4 sentence summaries for non-expert investors. A **guardrail** validates every response against advisory terms and length and falls back to a rule-based summary, so users never see unsafe output.
 - Designed for **graceful degradation**: cached last-known prices during market-data outages, per-holding isolation so one bad ticker can't fail the dashboard, and bounded-concurrency price fetching. A **node-cron weekly digest** reuses the same analysis engine.
-- Migrated the app from AWS serverless (Lambda, DynamoDB, Bedrock) to MERN after an end-to-end audit found 13 issues, including a silently failing Bedrock integration. Grew the test suite to **230 tests** (supertest API tests on in-memory MongoDB).
+- Migrated the app from AWS serverless (Lambda, DynamoDB, Bedrock) to MERN after an end-to-end audit found 13 issues, including a silently failing Bedrock integration. Grew the test suite to **370 tests** (supertest API tests on in-memory MongoDB).
 - Added **Ask PortfolioIQ**, a Groq tool-calling chatbot that answers questions about the portfolio and simulates what-if portfolios (budget in ₹ or shares) through the **same analysis engine** on in-memory repositories. It's grounded so it never invents numbers, guarded so it never gives buy/sell advice, and tuned for the free tier's token limits.
 
 ---
@@ -154,6 +154,31 @@ Browser (ChatWidget) ──POST /api/chat {messages}──► chatController (va
 - *"How do you stop it giving advice?"* Prompt rules, grounded data, and a pattern-based output check with a standard refusal. Facts like "you hold 5 stocks" pass, and "you should sell TCS" doesn't.
 - *"What broke in testing?"* Two things. The free tier's ~8k tokens/min (fixed with a smaller prompt, output cap, history trim and `retry-after` retry). And Qwen mangling tool-argument names (fixed by switching the chat model after logging the raw calls, plus tolerant parsing).
 - *"Why no streaming?"* The guardrail must see the whole reply before the user does.
+
+## 5c. Multi-user: accounts, isolation and shared AI capacity
+
+**The auth flow in one breath:**
+1. Sign-up hashes the password with bcrypt (cost 12) and sets an httpOnly cookie holding a JWT `{sub: userId, v: tokenVersion}`.
+2. Every request goes through `requireAuth`. It verifies the JWT with HS256 pinned, loads the user, and compares `tokenVersion`. Bumping it is "log out everywhere".
+3. Controllers take the user id **only** from the session.
+4. Email ownership is proved by a single-use emailed token, stored hashed and consumed atomically.
+
+**Interview questions:**
+- *Why a cookie and not localStorage?* An XSS bug can read localStorage, but it can't read an httpOnly cookie. `SameSite=Lax` stops the cookie riding along on cross-site POSTs (CSRF).
+- *How do you revoke a stateless JWT?* A `tokenVersion` claim is checked against the database on every request.
+- *How do you prevent IDOR?* Every query is filtered by the session's user id, never by an id from the client. Someone else's object gets a 404, not a 403. Tests have two users attack each other, including a `userId` smuggled into an LLM tool call.
+- *How do you stop one user using up a shared LLM quota?*
+  - Chat is for verified accounts only.
+  - There's a per-user per-minute limit and an atomic per-user daily quota in MongoDB with a TTL index.
+  - The summary cache is keyed by a hash of the inputs, and concurrent misses are coalesced.
+  - A Groq → Gemini failover chain sits behind all of that.
+- *How does password reset avoid account enumeration?* The response is identical and equally fast for every email, because the email is sent in the background.
+- *How do you make sure account deletion is complete?* A test compares the deletion list with every Mongoose model that has a `userId`.
+
+**Updated resume bullet:**
+- Made PortfolioIQ **multi-user and production-ready**. Built JWT-in-httpOnly-cookie auth (bcrypt, session revocation via `tokenVersion`), email verification and password reset with single-use hashed tokens (Resend), and per-user data isolation proven by cross-user attack tests. Protected the shared LLM quota with a **Groq → Gemini failover chain**, per-user rate limits, an atomic daily quota (MongoDB TTL), and a self-invalidating summary cache. **370 backend tests**, mutation-checked, plus a full browser E2E per phase.
+
+---
 
 ## 6. Suggested reading order of the code (about 2 hours)
 
