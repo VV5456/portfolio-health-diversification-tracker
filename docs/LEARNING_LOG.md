@@ -1281,3 +1281,27 @@ The rule from now on is **a real end-to-end test after every phase**: the browse
 - **Central 401 handling.** One hook in the API client handles a session that ends for any reason, so no per-page code is needed.
 - **Open redirects.** A `?next=` parameter must only accept local paths, or attackers can bounce users from your login page to a phishing site.
 - **The CSS containing-block trap.** `transform`, `filter` and `backdrop-filter` on an ancestor change what `position: fixed` is relative to. Portals avoid it.
+
+---
+
+## 36. feat(migrate): move the single-user data into the owner's account (phase H)
+
+**What changed:** `src/scripts/assignDefaultUser.ts` (`npm run migrate:assign-default -- --email you@example.com [--dry-run]`) moves every `default-user` holding, target and digest to an existing account.
+- **Idempotent.** Moved data is no longer under `default-user`, so a second run moves nothing.
+- **It never overwrites the account's own data.**
+  - A holding the account already has stays behind and is reported as a conflict.
+  - Targets move only if the account has none, because merging two partial sets could exceed 100%.
+- `--dry-run` reports without changing anything.
+- An unknown email fails with "Sign up in the app first".
+- The logic is an exported function (`assignDefaultUserData`) with a thin CLI wrapper, so it's tested directly on in-memory Mongo (5 tests).
+
+**Why:** Before accounts existed, the owner's real portfolio was stored under the constant `default-user`, which nobody can log in as any more.
+
+**Verification:**
+- `npm test` gives 370/370.
+- **Live dry run** against the real local database, with a throwaway account: it reported `holdings 4, targets 5, digests 2` (exactly the legacy data) and changed nothing. Running it without `--email` prints the usage. The throwaway account was deleted.
+- The real migration is for the owner to run once, after signing up.
+
+**Concepts:**
+- **Data migrations should be idempotent, conservative and previewable.** It should be safe to re-run, it shouldn't destroy what's already there, and it needs a dry run.
+- **Separate logic from the CLI.** `if (require.main === module)` runs `main()` only when executed as a script, so tests can import the function.

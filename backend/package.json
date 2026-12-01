@@ -10,7 +10,8 @@
     "start": "node dist/server.js",
     "test": "vitest run",
     "seed": "tsx src/scripts/seed.ts",
-    "digest": "tsx src/scripts/runDigest.ts"
+    "digest": "tsx src/scripts/runDigest.ts",
+    "migrate:assign-default": "tsx src/scripts/assignDefaultUser.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
