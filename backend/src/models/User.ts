@@ -1,42 +1,31 @@
 import { Schema, model } from 'mongoose';
 
 export interface UserDoc {
-  email: string;
+  /** Lower-case, 3–20 of [a-z0-9_]. The login name; no email is collected. */
+  username: string;
   passwordHash: string;
-  emailVerified: boolean;
   /**
-   * Bumped to invalidate every existing session at once (logout everywhere, password reset).
+   * Bumped to invalidate every existing session at once (logout everywhere, account recovery).
    * Each session JWT carries the version it was issued with.
    */
   tokenVersion: number;
-  /** SHA-256 of the one-time email-verification token (the raw token is only ever emailed). */
-  emailVerifyTokenHash?: string;
-  emailVerifyExpiresAt?: Date;
-  /** SHA-256 of the one-time password-reset token. */
-  passwordResetTokenHash?: string;
-  passwordResetExpiresAt?: Date;
+  /** SHA-256 of the user's current one-time recovery code (the code itself is shown once, at sign-up). */
+  recoveryCodeHash: string;
   createdAt: Date;
   updatedAt: Date;
 }
 
 const userSchema = new Schema<UserDoc>(
   {
-    email: { type: String, required: true, trim: true, lowercase: true, maxlength: 254 },
+    username: { type: String, required: true, trim: true, lowercase: true, minlength: 3, maxlength: 20 },
     passwordHash: { type: String, required: true },
-    emailVerified: { type: Boolean, default: false },
     tokenVersion: { type: Number, default: 0 },
-    emailVerifyTokenHash: { type: String },
-    emailVerifyExpiresAt: { type: Date },
-    passwordResetTokenHash: { type: String },
-    passwordResetExpiresAt: { type: Date }
+    recoveryCodeHash: { type: String, required: true }
   },
   { versionKey: false, collection: 'users', timestamps: true }
 );
 
-// One account per email (stored lower-cased, so the check is case-insensitive).
-userSchema.index({ email: 1 }, { unique: true });
-// One-time tokens are looked up by their hash; sparse because most users have none pending.
-userSchema.index({ emailVerifyTokenHash: 1 }, { sparse: true });
-userSchema.index({ passwordResetTokenHash: 1 }, { sparse: true });
+// One account per username (stored lower-cased, so the check is case-insensitive).
+userSchema.index({ username: 1 }, { unique: true });
 
 export const UserModel = model<UserDoc>('User', userSchema);

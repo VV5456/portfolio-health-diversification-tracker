@@ -1,9 +1,9 @@
 /**
  * One-off migration: move the single-user era's data (userId "default-user") to a real account.
  *
- *   npm run migrate:assign-default -- --email you@example.com [--dry-run]
+ *   npm run migrate:assign-default -- --username yourname [--dry-run]
  *
- * Sign up (and verify) the account in the app first. Safe to run more than once: data already
+ * Sign up in the app first. Safe to run more than once: data already
  * moved is gone from default-user, so a second run moves nothing. It never overwrites the
  * account's own data: a holding or target that already exists there is left in default-user
  * and reported as a conflict.
@@ -15,7 +15,7 @@ import { UserModel } from '../models/User.js';
 import { HoldingModel } from '../models/Holding.js';
 import { TargetAllocationModel } from '../models/TargetAllocation.js';
 import { DigestModel } from '../models/Digest.js';
-import { normalizeEmail } from '../repositories/userRepository.js';
+import { normalizeUsername } from '../repositories/userRepository.js';
 
 export interface MigrationReport {
   userId: string;
@@ -25,10 +25,10 @@ export interface MigrationReport {
   digests: { moved: number };
 }
 
-export async function assignDefaultUserData(email: string, options: { dryRun?: boolean } = {}): Promise<MigrationReport> {
+export async function assignDefaultUserData(username: string, options: { dryRun?: boolean } = {}): Promise<MigrationReport> {
   const dryRun = !!options.dryRun;
-  const user = await UserModel.findOne({ email: normalizeEmail(email) }, { _id: 1 }).lean();
-  if (!user) throw new Error(`No account with the email ${email}. Sign up in the app first.`);
+  const user = await UserModel.findOne({ username: normalizeUsername(username) }, { _id: 1 }).lean();
+  if (!user) throw new Error(`No account with the username ${username}. Sign up in the app first.`);
   const userId = String(user._id);
   const report: MigrationReport = {
     userId,
@@ -70,16 +70,16 @@ export async function assignDefaultUserData(email: string, options: { dryRun?: b
 
 async function main() {
   const args = process.argv.slice(2);
-  const i = args.indexOf('--email');
-  const email = i >= 0 ? args[i + 1] : undefined;
-  if (!email) {
-    console.error('Usage: npm run migrate:assign-default -- --email you@example.com [--dry-run]');
+  const i = args.indexOf('--username');
+  const username = i >= 0 ? args[i + 1] : undefined;
+  if (!username) {
+    console.error('Usage: npm run migrate:assign-default -- --username yourname [--dry-run]');
     process.exit(2);
   }
   loadEnv();
   await connectMongo(getConfig().mongoUri);
   try {
-    const report = await assignDefaultUserData(email, { dryRun: args.includes('--dry-run') });
+    const report = await assignDefaultUserData(username, { dryRun: args.includes('--dry-run') });
     console.log(JSON.stringify(report, null, 2));
     if (report.dryRun) console.log('Dry run: nothing was changed. Run again without --dry-run to apply.');
   } finally {

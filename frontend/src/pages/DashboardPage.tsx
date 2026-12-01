@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
-import { useAuth } from '../auth/AuthContext';
 import { PortfolioAnalysis, TargetAllocation, CalculatedHolding, Holding } from '../types';
 import { Header } from '../components/Header';
 import { Dashboard } from '../components/Dashboard';
@@ -9,12 +8,10 @@ import { HoldingsForm, SaveHoldingResult } from '../components/HoldingsForm';
 import { TargetAllocationForm } from '../components/TargetAllocationForm';
 import { DeleteConfirmModal } from '../components/DeleteConfirmModal';
 import { ChatWidget } from '../components/chat/ChatWidget';
-import { VerifyEmailBanner } from '../components/account/VerifyEmailBanner';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 
 /** The logged-in user's dashboard (holdings, targets, analysis, chat). */
 export const DashboardPage: React.FC = () => {
-  const { user } = useAuth();
   const [rawHoldings, setRawHoldings] = useState<Holding[]>([]);
   const [analysis, setAnalysis] = useState<PortfolioAnalysis | null>(null);
   const [targets, setTargets] = useState<TargetAllocation[]>([]);
@@ -239,8 +236,6 @@ export const DashboardPage: React.FC = () => {
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
         
-        <VerifyEmailBanner />
-
         {/* Global Network/API Error Banner */}
         {errorMsg && (
           <div className="bg-rose-950/90 border border-rose-800 text-rose-200 p-4 rounded-xl shadow-lg flex items-start justify-between gap-3 animate-fadeIn">
@@ -313,7 +308,7 @@ export const DashboardPage: React.FC = () => {
       />
 
       {/* Ask PortfolioIQ: floating chat assistant (read-only) */}
-      <ChatWidget locked={!user?.emailVerified} />
+      <ChatWidget />
 
       {/* Footer */}
       <footer className="border-t border-slate-900 bg-slate-950 pt-4 pb-20 sm:pb-4 sm:pr-48 text-center text-xs text-slate-500">

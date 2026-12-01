@@ -31,12 +31,7 @@ let nextId = 1;
  * The conversation lives only in this component's state (cleared on refresh). It is
  * read-only: it can explain and simulate, never change saved holdings.
  */
-export interface ChatWidgetProps {
-  /** Unverified accounts can see the assistant but not use it (the server would answer 403). */
-  locked?: boolean;
-}
-
-export const ChatWidget: React.FC<ChatWidgetProps> = ({ locked = false }) => {
+export const ChatWidget: React.FC = () => {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [input, setInput] = useState('');
@@ -61,7 +56,6 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ locked = false }) => {
   }, []);
 
   const send = async (text: string) => {
-    if (locked) return; // the panel explains why; the server would refuse anyway
     const content = text.trim().slice(0, MAX_CHARS);
     if (!content || sending) return;
 
@@ -85,8 +79,8 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ locked = false }) => {
         { id: nextId++, role: 'assistant', content: res.reply, source: res.source, scenario: res.scenario },
       ]);
     } catch (err) {
-      // These carry a message written for the user (wait / daily limit reached / verify your email).
-      const explained = ['RATE_LIMITED', 'DAILY_LIMIT_REACHED', 'EMAIL_NOT_VERIFIED'];
+      // These carry a message written for the user (wait / your daily limit / everyone's daily cap).
+      const explained = ['RATE_LIMITED', 'DAILY_LIMIT_REACHED', 'AI_DAILY_CAP_REACHED'];
       const message =
         err instanceof ApiClientError && explained.includes(err.code)
           ? err.message
@@ -223,12 +217,6 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ locked = false }) => {
           </div>
 
           {/* Composer */}
-          {locked ? (
-            <p className="border-t border-slate-800 bg-slate-900 p-4 text-xs text-amber-200" role="status">
-              Confirm your email address to use the AI assistant. We sent you a link when you signed up; you can ask
-              for a new one from the banner on the dashboard.
-            </p>
-          ) : (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -267,7 +255,6 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ locked = false }) => {
               )}
             </p>
           </form>
-          )}
         </section>
       )}
     </>

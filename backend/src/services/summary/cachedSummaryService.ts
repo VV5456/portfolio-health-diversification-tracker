@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { PortfolioAnalysis } from '../../types/index.js';
 import { ExplanationResult, SummaryExplainer, SummaryContext } from '../llmService.js';
 import { ISummaryCacheRepository } from '../../repositories/summaryCacheRepository.js';
+import { AiBudget } from '../quota/globalAiBudget.js';
+import { generateFallbackSummary } from '../llmFallback.js';
 
 export const DEFAULT_SUMMARY_TTL_MS = 30 * 60 * 1000;
 
@@ -22,6 +24,8 @@ export function summaryFingerprint(analysis: Partial<PortfolioAnalysis>): string
 export interface CachedSummaryOptions {
   ttlMs?: number;
   now?: () => number;
+  /** App-wide daily AI cap: when it's used up, new summaries are rule-based until midnight IST. */
+  budget?: AiBudget;
 }
 
 /**
@@ -36,6 +40,7 @@ export interface CachedSummaryOptions {
 export class CachedSummaryService implements SummaryExplainer {
   private readonly ttlMs: number;
   private readonly now: () => number;
+  private readonly budget?: AiBudget;
   private readonly inFlight = new Map<string, Promise<ExplanationResult>>();
 
   constructor(
@@ -45,6 +50,7 @@ export class CachedSummaryService implements SummaryExplainer {
   ) {
     this.ttlMs = options.ttlMs ?? DEFAULT_SUMMARY_TTL_MS;
     this.now = options.now ?? Date.now;
+    this.budget = options.budget;
   }
 
   async explain(analysis: Partial<PortfolioAnalysis>, context?: SummaryContext): Promise<ExplanationResult> {
@@ -61,7 +67,10 @@ export class CachedSummaryService implements SummaryExplainer {
     const pending = this.inFlight.get(key);
     if (pending) return pending;
 
-    const run = (async () => {
+    const run = (async (): Promise<ExplanationResult> => {
+      if (this.budget && !(await this.budget.tryConsume())) {
+        return { summary: generateFallbackSummary(analysis), source: 'fallback', reason: 'daily AI limit reached' };
+      }
       const result = await this.inner.explain(analysis, context);
       if (result.source === 'llm') {
         const generatedAt = new Date(this.now()).toISOString();

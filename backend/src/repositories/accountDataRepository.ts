@@ -20,7 +20,7 @@ export const USER_DATA_MODELS: Record<string, Model<any>> = {
 };
 
 export interface IAccountDataRepository {
-  /** Users who could receive a weekly digest: verified email AND at least one holding. */
+  /** Users who get a weekly digest: real accounts with at least one holding. */
   listDigestUserIds(): Promise<string[]>;
   /** Deletes the account and everything stored for it; returns counts per collection. */
   deleteAccount(userId: string): Promise<Record<string, number>>;
@@ -31,8 +31,8 @@ export class AccountDataRepository implements IAccountDataRepository {
     const withHoldings = (await HoldingModel.distinct('userId')).map(String);
     const ids = withHoldings.filter((id) => /^[a-f0-9]{24}$/i.test(id)); // real accounts only (not legacy ids)
     if (!ids.length) return [];
-    const verified = await UserModel.find({ _id: { $in: ids }, emailVerified: true }, { _id: 1 }).lean();
-    return verified.map((u) => String(u._id)).sort();
+    const existing = await UserModel.find({ _id: { $in: ids } }, { _id: 1 }).lean();
+    return existing.map((u) => String(u._id)).sort();
   }
 
   async deleteAccount(userId: string): Promise<Record<string, number>> {

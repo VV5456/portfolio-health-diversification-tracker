@@ -3,13 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { Loader2 } from 'lucide-react';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import { DashboardPage } from './pages/DashboardPage';
-import {
-  ForgotPasswordPage,
-  LoginPage,
-  ResetPasswordPage,
-  SignupPage,
-  VerifyEmailPage,
-} from './pages/auth/AccountPages';
+import { LoginPage, RecoverPage, SignupPage } from './pages/auth/AccountPages';
 import { PrivacyPage, TermsPage } from './pages/LegalPages';
 
 const FullScreenSpinner: React.FC = () => (
@@ -49,9 +43,7 @@ const AppRoutes: React.FC = () => {
       />
       <Route path="/login" element={<GuestOnly><LoginPage /></GuestOnly>} />
       <Route path="/signup" element={<GuestOnly><SignupPage /></GuestOnly>} />
-      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-      <Route path="/reset-password" element={<ResetPasswordPage />} />
-      <Route path="/verify-email" element={<VerifyEmailPage />} />
+      <Route path="/recover" element={<GuestOnly><RecoverPage /></GuestOnly>} />
       <Route path="/privacy" element={<PrivacyPage />} />
       <Route path="/terms" element={<TermsPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />

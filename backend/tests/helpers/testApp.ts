@@ -9,11 +9,10 @@ import { MarketDataService, MarketDataError, MarketPriceResult, SymbolLookup } f
 import { LLMService } from '../../src/services/llmService.js';
 import { ChatCompletion, ChatProvider, ChatTurn, LLMProvider, ToolDefinition } from '../../src/services/llm/llmProvider.js';
 import { ChatService } from '../../src/services/chat/chatService.js';
-import { EmailMessage, EmailSendError, EmailService } from '../../src/services/email/emailService.js';
-import { UserModel } from '../../src/models/User.js';
 import { UsageRepository } from '../../src/repositories/usageRepository.js';
 import { SummaryCacheRepository } from '../../src/repositories/summaryCacheRepository.js';
 import { ChatQuota } from '../../src/services/quota/chatQuota.js';
+import { GlobalAiBudget } from '../../src/services/quota/globalAiBudget.js';
 import { CachedSummaryService } from '../../src/services/summary/cachedSummaryService.js';
 import { AccountDataRepository } from '../../src/repositories/accountDataRepository.js';
 
@@ -21,23 +20,21 @@ import { AccountDataRepository } from '../../src/repositories/accountDataReposit
 export const TEST_USER = 'test-user';
 export const TEST_PASSWORD = 'correct-horse-battery';
 
-export type SignedInAgent = ReturnType<typeof request.agent> & { userId: string; email: string };
+export type SignedInAgent = ReturnType<typeof request.agent> & { userId: string; username: string; recoveryCode: string };
 
 /**
  * A supertest "browser" that signed up and keeps the session cookie for every later request,
  * like a real logged-in user. `userId` is the new account's id (for checking the DB directly).
  */
-export async function signedInAgent(
-  app: Express,
-  email = 'owner@example.com',
-  options: { verified?: boolean } = {}
-): Promise<SignedInAgent> {
+export async function signedInAgent(app: Express, username = 'owner'): Promise<SignedInAgent> {
   const agent = request.agent(app);
-  const res = await agent.post('/api/auth/signup').send({ email, password: TEST_PASSWORD });
+  const res = await agent.post('/api/auth/signup').send({ username, password: TEST_PASSWORD });
   if (res.status !== 201) throw new Error(`test signup failed: ${res.status} ${JSON.stringify(res.body)}`);
-  // Shortcut for tests that need a verified account (the real flow is covered in authEmail.api.test.ts).
-  if (options.verified) await UserModel.updateOne({ _id: res.body.user.id }, { $set: { emailVerified: true } });
-  return Object.assign(agent, { userId: String(res.body.user.id), email: res.body.user.email as string });
+  return Object.assign(agent, {
+    userId: String(res.body.user.id),
+    username: res.body.user.username as string,
+    recoveryCode: res.body.recoveryCode as string
+  });
 }
 
 /**
@@ -101,27 +98,7 @@ export class FakeChatModel implements ChatProvider {
   }
 }
 
-/** Stand-in for Resend: records every email instead of sending it (or fails on demand). */
-export class RecordingEmailService implements EmailService {
-  readonly name = 'recording';
-  sent: EmailMessage[] = [];
-  fail = false;
-
-  async send(message: EmailMessage): Promise<void> {
-    if (this.fail) throw new EmailSendError('Resend HTTP 503: simulated outage', 503);
-    this.sent.push(message);
-  }
-
-  /** The token from the newest email to `to` whose link goes to `path` (e.g. '/verify-email'). */
-  lastToken(to: string, path: '/verify-email' | '/reset-password'): string | undefined {
-    const mail = [...this.sent].reverse().find((m) => m.to === to && m.text.includes(path));
-    return mail?.text.match(/[?&]token=([A-Za-z0-9_-]+)/)?.[1];
-  }
-}
-
-export const TEST_APP_BASE_URL = 'https://app.example.test';
-
-/** Real Express app + real Mongo repositories (in-memory DB); only Yahoo, Groq and email are faked. */
+/** Real Express app + real Mongo repositories (in-memory DB); only Yahoo and the LLMs are faked. */
 export const TEST_JWT_SECRET = 'test-secret-that-is-at-least-32-characters-long';
 
 export function buildTestApp(
@@ -131,6 +108,7 @@ export function buildTestApp(
     trustProxy?: number;
     authRateLimitPerMin?: number;
     chatDailyLimit?: number;
+    globalAiDailyLimit?: number;
   } = {}
 ) {
   const marketData = new FakeMarketData();
@@ -140,13 +118,14 @@ export function buildTestApp(
   const targetsRepo = new TargetsRepository();
   const digestRepo = new DigestRepository();
   const userRepo = new UserRepository();
-  const email = new RecordingEmailService();
-  // A clock tests can move forward (token expiry, email cooldowns).
+  // A clock tests can move forward (quota days, summary-cache expiry).
   const clock = { offsetMs: 0, advance(ms: number) { this.offsetMs += ms; } };
   const now = () => Date.now() + clock.offsetMs;
   // Same wiring as production: the real summarizer behind the per-user summary cache.
-  const llmService = new CachedSummaryService(new LLMService(llm), new SummaryCacheRepository(), { now });
-  const chatQuota = new ChatQuota(new UsageRepository(), { dailyLimit: options.chatDailyLimit ?? 30, now });
+  const usageRepo = new UsageRepository();
+  const aiBudget = new GlobalAiBudget(usageRepo, { dailyLimit: options.globalAiDailyLimit ?? 10_000, now });
+  const llmService = new CachedSummaryService(new LLMService(llm), new SummaryCacheRepository(), { now, budget: aiBudget });
+  const chatQuota = new ChatQuota(usageRepo, { dailyLimit: options.chatDailyLimit ?? 30, now });
   const chatService = new ChatService({
     provider: chatModel,
     holdingsRepo,
@@ -162,17 +141,16 @@ export function buildTestApp(
     llmService,
     chatService,
     chatQuota,
+    aiBudget,
     chatRateLimitPerMin: options.chatRateLimitPerMin,
     userRepo,
     session: { secret: TEST_JWT_SECRET, ttlDays: 7, secureCookies: false },
     // Low bcrypt cost keeps tests fast (production uses 12).
     bcryptRounds: 4,
     authRateLimitPerMin: options.authRateLimitPerMin ?? 1000,
-    emailService: email,
     accountData: new AccountDataRepository(),
-    appBaseUrl: TEST_APP_BASE_URL,
     now,
     isDbReady: options.isDbReady
   }, { trustProxy: options.trustProxy });
-  return { app, marketData, llm, llmService, chatModel, chatService, holdingsRepo, targetsRepo, digestRepo, userRepo, email, clock, chatQuota };
+  return { app, marketData, llm, llmService, chatModel, chatService, holdingsRepo, targetsRepo, digestRepo, userRepo, clock, chatQuota, aiBudget };
 }

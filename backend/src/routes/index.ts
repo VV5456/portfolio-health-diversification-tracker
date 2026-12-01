@@ -5,11 +5,10 @@ import { createAnalysisController, AnalysisControllerDeps } from '../controllers
 import { createDigestController, DigestControllerDeps } from '../controllers/digestController.js';
 import { createChatController, ChatControllerDeps } from '../controllers/chatController.js';
 import { byUserOrIp, createRateLimiter } from '../middleware/rateLimit.js';
-import { createRequireAuth, requireVerified } from '../middleware/auth.js';
+import { createRequireAuth } from '../middleware/auth.js';
 import { createAuthRouter } from './auth.js';
 import { IUserRepository } from '../repositories/userRepository.js';
 import { SessionConfig } from '../services/auth/session.js';
-import { EmailService } from '../services/email/emailService.js';
 import { IAccountDataRepository } from '../repositories/accountDataRepository.js';
 
 export type ApiDeps = HoldingsControllerDeps &
@@ -24,11 +23,7 @@ export type ApiDeps = HoldingsControllerDeps &
     session: SessionConfig;
     bcryptRounds: number;
     authRateLimitPerMin?: number;
-    emailService: EmailService;
-    appBaseUrl: string;
     accountData: IAccountDataRepository;
-    /** Injected in tests to move time forward (token expiry, email cooldowns). */
-    now?: () => number;
   };
 
 /**
@@ -70,11 +65,10 @@ export function createApiRouter(deps: ApiDeps): Router {
 
   router.get('/analysis', analysis.get);
   router.get('/digests', digests.list);
-  // The AI assistant spends shared provider quota: verified emails only, per-user minute limit,
-  // then the per-user daily allowance (inside the controller).
+  // The AI assistant spends shared provider quota: per-user minute limit here, then the
+  // per-user daily allowance and the app-wide daily cap (inside the controller).
   router.post(
     '/chat',
-    requireVerified,
     createRateLimiter({ limit: deps.chatRateLimitPerMin ?? 20, what: 'chat messages', keyBy: byUserOrIp }),
     chat.send
   );

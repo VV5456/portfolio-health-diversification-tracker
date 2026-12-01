@@ -94,16 +94,16 @@ browser ──GET /api/holdings (cookie sent automatically)──► requireAuth
 
 - **Router-wide auth:** `router.use(requireAuth)` comes after `/health` and `/auth`, so new routes are protected by default.
 - **Where the user id comes from:** the session only, never the URL, the body, or the chatbot's tool arguments.
-- **Emailed links:** verification (24 h) and reset (1 h) tokens are single-use, stored only as SHA-256, and consumed with an atomic `findOneAndUpdate`. A reset bumps `tokenVersion`.
+- **No email.** Accounts are username + password. A forgotten password is recovered with a one-time **recovery code**, stored as SHA-256 and consumed in one atomic `findOneAndUpdate` that also bumps `tokenVersion`.
 - **The frontend:** `AuthContext` plus route guards. One 401 hook in the API client returns any revoked or expired session to `/login`.
 - **Account deletion:** password re-entry, then every per-user collection, with the user record removed last.
 
 ## 3d. Shared AI capacity
 
 - **LLM calls:** they go through `FailoverProvider` (Groq models, then Gemini) with cooldowns.
-- **Chat:** verified users only. A per-user per-minute limit, plus a per-user daily allowance (atomic `$inc` in `usage`, refunded on AI failure).
-- **Dashboard summaries:** they go through `CachedSummaryService`. The cache key is the hash of the holdings and targets, entries last 30 minutes, and concurrent misses are coalesced.
-- **Weekly digest:** `runDigestForAllUsers()` covers every verified user with holdings, two at a time, isolating failures per user.
+- **Chat:** a per-user per-minute limit, a per-user daily allowance, and an **app-wide daily AI cap** (atomic `$inc` counters in `usage`, refunded on AI failure). The app-wide cap stands in for email verification as the protection against mass-created accounts.
+- **Dashboard summaries:** they go through `CachedSummaryService`. The cache key is the hash of the holdings and targets, entries last 30 minutes, concurrent misses are coalesced, and each new summary draws from the app-wide cap.
+- **Weekly digest:** `runDigestForAllUsers()` covers every account with holdings, two at a time, isolating failures per user.
 
 ## 4. Failure behaviour
 

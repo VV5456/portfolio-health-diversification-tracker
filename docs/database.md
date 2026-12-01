@@ -48,16 +48,17 @@ Each document is an immutable weekly snapshot of the analysis. It holds `userId`
 
 | Field | Notes |
 |---|---|
-| `email` | Lower-cased, **unique** |
+| `username` | Lower-cased, 3–20 of `a-z 0-9 _`, **unique** |
 | `passwordHash` | bcrypt (cost 12). Never returned by the API |
-| `emailVerified` | Required for the AI chat |
+| `recoveryCodeHash` | SHA-256 of the current one-time recovery code. Replaced on every use |
 | `tokenVersion` | Carried in every session JWT. Bumping it revokes all sessions |
-| `emailVerifyTokenHash` / `emailVerifyExpiresAt`, `passwordResetTokenHash` / `passwordResetExpiresAt` | SHA-256 of single-use emailed tokens. Sparse indexes |
 | `createdAt`, `updatedAt` | Mongoose timestamps |
+
+No email or other contact details are stored.
 
 ### `usage` (`models/Usage.ts`)
 
-`{ userId, day: "YYYY-MM-DD" (IST), chatCount, expireAt }`. The index on `{userId, day}` is unique, and there's a **TTL index** on `expireAt`, so old days delete themselves. The count is changed with an atomic `$inc`.
+`{ userId, day: "YYYY-MM-DD" (IST), chatCount, expireAt }`. The app-wide AI cap uses the same collection under the reserved key `userId: "__global_ai__"`. The index on `{userId, day}` is unique, and there's a **TTL index** on `expireAt`, so old days delete themselves. The count is changed with an atomic `$inc`.
 
 ### `summaries` (`models/SummaryCache.ts`)
 

@@ -20,8 +20,8 @@ describe('Account lifecycle: multi-user digest and account deletion', () => {
   beforeEach(async () => {
     t = buildTestApp();
     t.marketData.prices = { TCS: 400, INFY: 1500 };
-    alice = await signedInAgent(t.app, 'alice@example.com', { verified: true });
-    bob = await signedInAgent(t.app, 'bob@example.com', { verified: true });
+    alice = await signedInAgent(t.app, 'alice');
+    bob = await signedInAgent(t.app, 'bob');
     await alice.post('/api/holdings').send({ stockSymbol: 'TCS', quantity: 10, avgBuyPrice: 300 }).expect(200);
     await alice.post('/api/targets').send([{ category: 'IT', targetPercent: 60 }]).expect(200);
     await bob.post('/api/holdings').send({ stockSymbol: 'INFY', quantity: 2, avgBuyPrice: 1400 }).expect(200);
@@ -30,10 +30,8 @@ describe('Account lifecycle: multi-user digest and account deletion', () => {
   const jobDeps = () => ({ ...t, listUserIds: () => accountData.listDigestUserIds() });
 
   describe('weekly digest for every user', () => {
-    it('includes only verified accounts that have holdings', async () => {
-      const unverified = await signedInAgent(t.app, 'new@example.com');
-      await unverified.post('/api/holdings').send({ stockSymbol: 'TCS', quantity: 1, avgBuyPrice: 1 }).expect(200);
-      await signedInAgent(t.app, 'empty@example.com', { verified: true }); // verified, no holdings
+    it('includes real accounts that have holdings (not empty accounts, not legacy ids)', async () => {
+      await signedInAgent(t.app, 'empty'); // an account with no holdings
       await HoldingModel.create({ userId: 'default-user', stockSymbol: 'TCS', quantity: 1, avgBuyPrice: 1, sector: 'IT', addedAt: 't', updatedAt: 't' });
 
       expect(await accountData.listDigestUserIds()).toEqual([alice.userId, bob.userId].sort());
@@ -66,7 +64,7 @@ describe('Account lifecycle: multi-user digest and account deletion', () => {
 
     it('processes at most `concurrency` users at a time', async () => {
       for (let i = 0; i < 4; i++) {
-        const u = await signedInAgent(t.app, `extra${i}@example.com`, { verified: true });
+        const u = await signedInAgent(t.app, `extra${i}`);
         await u.post('/api/holdings').send({ stockSymbol: 'TCS', quantity: 1, avgBuyPrice: 1 }).expect(200);
       }
       let inFlight = 0;
@@ -126,7 +124,7 @@ describe('Account lifecycle: multi-user digest and account deletion', () => {
 
     it('the email address can be used for a new account afterwards', async () => {
       await alice.delete('/api/auth/me').send({ password: TEST_PASSWORD }).expect(200);
-      const again = await signedInAgent(t.app, 'alice@example.com');
+      const again = await signedInAgent(t.app, 'alice');
       expect(again.userId).not.toBe(alice.userId);
       expect((await again.get('/api/holdings')).body.holdings).toEqual([]); // starts empty
     });

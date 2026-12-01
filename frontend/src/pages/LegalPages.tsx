@@ -23,7 +23,8 @@ export const PrivacyPage: React.FC = () => (
     <p>PortfolioIQ is a portfolio information tool. This page explains what we store and who sees it.</p>
     <h2>What we store</h2>
     <ul>
-      <li>Your email address and a salted bcrypt hash of your password (never the password itself).</li>
+      <li>Your username and a salted bcrypt hash of your password (never the password itself). No email address or other contact details are collected.</li>
+      <li>A hash of your recovery code (never the code itself).</li>
       <li>The holdings, target allocations and weekly snapshots you create.</li>
       <li>A count of AI questions you asked today, and your latest AI dashboard summary (both deleted automatically).</li>
     </ul>
@@ -37,14 +38,13 @@ export const PrivacyPage: React.FC = () => (
         messages.
       </li>
       <li><strong>Yahoo Finance</strong> receives the stock symbols whose prices we look up (not who owns them).</li>
-      <li><strong>Resend</strong> delivers our account emails, so it receives your email address.</li>
       <li>Hosting and database providers store the data above on our behalf.</li>
     </ul>
     <p>We don't sell your data or show ads.</p>
     <h2>Security</h2>
     <p>
-      Sessions are kept in an httpOnly cookie that page scripts can't read. Email links are single-use and expire. Each
-      account can only ever see its own data.
+      Sessions are kept in an httpOnly cookie that page scripts can't read. Recovery codes work once and are replaced after
+      use. Each account can only ever see its own data.
     </p>
     <h2>Deleting your data</h2>
     <p>
@@ -69,10 +69,16 @@ export const TermsPage: React.FC = () => (
     </p>
     <h2>Fair use</h2>
     <p>
-      The AI assistant has per-minute and daily limits so it stays available for everyone. Don't attempt to bypass
-      limits, access other users' data, or disrupt the service; accounts doing so may be removed.
+      The AI features have per-minute and daily limits per account, plus a daily limit for the whole app, so they stay
+      available for everyone. When the app-wide limit is reached, AI answers pause until midnight IST (the dashboard keeps
+      working). Don't attempt to bypass limits, access other users' data, or disrupt the service; accounts doing so may be
+      removed.
     </p>
     <h2>Your account</h2>
-    <p>Keep your password private. You can delete your account at any time from the account menu.</p>
+    <p>
+      Keep your password and recovery code private. Without email, the recovery code is the only way to regain access after a
+      forgotten password; if both are lost, the account can't be recovered. You can delete your account at any time from the
+      account menu.
+    </p>
   </Page>
 );

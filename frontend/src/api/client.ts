@@ -88,17 +88,17 @@ const post = <T>(endpoint: string, body?: unknown) =>
 /** Accounts. The session cookie is set and cleared by the server. */
 export const authApi = {
   me: async (): Promise<User> => (await request<{ user: User }>('/auth/me', { method: 'GET' })).user,
-  signup: async (email: string, password: string): Promise<User> =>
-    (await post<{ user: User }>('/auth/signup', { email, password })).user,
-  login: async (email: string, password: string): Promise<User> =>
-    (await post<{ user: User }>('/auth/login', { email, password })).user,
+  /** The recovery code is returned once, here, and never again. */
+  signup: (username: string, password: string) => post<{ user: User; recoveryCode: string }>('/auth/signup', { username, password }),
+  login: async (username: string, password: string): Promise<User> =>
+    (await post<{ user: User }>('/auth/login', { username, password })).user,
   logout: () => post<{ status: string }>('/auth/logout'),
   logoutAll: () => post<{ status: string }>('/auth/logout-all'),
-  verifyEmail: async (token: string): Promise<User> => (await post<{ user: User }>('/auth/verify-email', { token })).user,
-  resendVerification: () => post<{ status: string; alreadyVerified?: boolean }>('/auth/resend-verification'),
-  forgotPassword: (email: string) => post<{ status: string; message: string }>('/auth/forgot-password', { email }),
-  resetPassword: async (token: string, password: string): Promise<User> =>
-    (await post<{ user: User }>('/auth/reset-password', { token, password })).user,
+  /** Forgot password: the saved code sets a new password and returns a NEW code. */
+  recover: (username: string, recoveryCode: string, newPassword: string) =>
+    post<{ user: User; recoveryCode: string }>('/auth/recover', { username, recoveryCode, newPassword }),
+  newRecoveryCode: async (password: string): Promise<string> =>
+    (await post<{ recoveryCode: string }>('/auth/recovery-code', { password })).recoveryCode,
   deleteAccount: (password: string) =>
     request<{ status: string; message: string }>('/auth/me', { method: 'DELETE', body: JSON.stringify({ password }) }),
 };

@@ -52,7 +52,7 @@ The **in-scope features** are:
 - guardrailed AI summary
 - weekly digest snapshots
 - the "Ask PortfolioIQ" chat assistant (information only)
-- multi-user accounts: email/password, verification, password reset, account deletion, per-user quotas
+- multi-user accounts: username/password, recovery codes, account deletion, per-user quotas and an app-wide AI cap
 
 The following are **future work**, to be built only when asked:
 

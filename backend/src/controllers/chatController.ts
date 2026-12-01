@@ -3,6 +3,7 @@ import { ApiError, ErrorDetail } from '../middleware/errorHandler.js';
 import { currentUserId } from '../middleware/auth.js';
 import { ChatMessageInput, ChatService } from '../services/chat/chatService.js';
 import { ChatQuota } from '../services/quota/chatQuota.js';
+import { AiBudget } from '../services/quota/globalAiBudget.js';
 
 export const MAX_CHAT_MESSAGES = 20;
 export const MAX_CHAT_MESSAGE_CHARS = 2000;
@@ -10,6 +11,8 @@ export const MAX_CHAT_MESSAGE_CHARS = 2000;
 export interface ChatControllerDeps {
   chatService: Pick<ChatService, 'reply'>;
   chatQuota: Pick<ChatQuota, 'consume' | 'refund'>;
+  /** App-wide daily AI cap shared by everyone (sign-up needs no email, so accounts are cheap). */
+  aiBudget: AiBudget;
 }
 
 export function validateChatInput(body: any): { messages: ChatMessageInput[]; details: ErrorDetail[] } {
@@ -40,7 +43,7 @@ export function validateChatInput(body: any): { messages: ChatMessageInput[]; de
   return { messages, details };
 }
 
-export function createChatController({ chatService, chatQuota }: ChatControllerDeps) {
+export function createChatController({ chatService, chatQuota, aiBudget }: ChatControllerDeps) {
   return {
     /** POST /api/chat  { messages: [{ role, content }, ...] } -> { reply, source, scenario?, toolsUsed } */
     send: async (req: Request, res: Response) => {
@@ -61,11 +64,20 @@ export function createChatController({ chatService, chatQuota }: ChatControllerD
         );
       }
 
+      if (!(await aiBudget.tryConsume())) {
+        await chatQuota.refund(userId); // not the user's fault: their own allowance is untouched
+        throw new ApiError(
+          429,
+          'AI_DAILY_CAP_REACHED',
+          "PortfolioIQ's AI assistant has reached today's limit for everyone. It's back after midnight (IST); your dashboard still works as usual."
+        );
+      }
+
       const reply = await chatService.reply(userId, messages);
       let remaining = quota.remaining;
       if (reply.source === 'fallback') {
         // The AI was unavailable: the user got no answer, so the turn doesn't count.
-        await chatQuota.refund(userId);
+        await Promise.all([chatQuota.refund(userId), aiBudget.refund()]);
         remaining += 1;
       }
       res.json({ ...reply, quota: { limit: quota.limit, remaining, resetsAt: quota.resetsAt } });

@@ -21,7 +21,7 @@ describe('assignDefaultUserData (migration)', () => {
   let ownerId: string;
 
   beforeEach(async () => {
-    ownerId = String((await UserModel.create({ email: 'owner@example.com', passwordHash: 'x' }))._id);
+    ownerId = String((await UserModel.create({ username: 'owner', passwordHash: 'x', recoveryCodeHash: 'x' }))._id);
     await HoldingModel.create([holding(LEGACY, 'TCS'), holding(LEGACY, 'INFY'), holding('someone-else', 'TCS')]);
     await TargetAllocationModel.create([target(LEGACY, 'IT', 60), target(LEGACY, 'Banking', 40)]);
     await DigestModel.create([digest(LEGACY, '2026-11-01T00:00:00.000Z'), digest(LEGACY, '2026-11-08T00:00:00.000Z')]);
@@ -29,8 +29,8 @@ describe('assignDefaultUserData (migration)', () => {
 
   const count = (model: any, userId: string) => model.countDocuments({ userId });
 
-  it('moves the legacy holdings, targets and digests to the account (email is case-insensitive)', async () => {
-    const report = await assignDefaultUserData('OWNER@example.com');
+  it('moves the legacy holdings, targets and digests to the account (username is case-insensitive)', async () => {
+    const report = await assignDefaultUserData('OWNER');
     expect(report).toEqual({
       userId: ownerId,
       dryRun: false,
@@ -46,8 +46,8 @@ describe('assignDefaultUserData (migration)', () => {
   });
 
   it('is idempotent: a second run moves nothing', async () => {
-    await assignDefaultUserData('owner@example.com');
-    const again = await assignDefaultUserData('owner@example.com');
+    await assignDefaultUserData('owner');
+    const again = await assignDefaultUserData('owner');
     expect(again.holdings.moved + again.targets.moved + again.digests.moved).toBe(0);
     expect(await count(HoldingModel, ownerId)).toBe(2);
   });
@@ -55,7 +55,7 @@ describe('assignDefaultUserData (migration)', () => {
   it("never overwrites the account's own data: clashes stay behind and are reported", async () => {
     await HoldingModel.create(holding(ownerId, 'TCS', 99));
     await TargetAllocationModel.create(target(ownerId, 'Energy', 30));
-    const report = await assignDefaultUserData('owner@example.com');
+    const report = await assignDefaultUserData('owner');
 
     expect(report.holdings).toEqual({ moved: 1, conflicts: ['TCS'] });
     expect(report.targets).toEqual({ moved: 0, conflicts: ['Banking', 'IT'] });
@@ -64,7 +64,7 @@ describe('assignDefaultUserData (migration)', () => {
   });
 
   it('--dry-run reports without changing anything', async () => {
-    const report = await assignDefaultUserData('owner@example.com', { dryRun: true });
+    const report = await assignDefaultUserData('owner', { dryRun: true });
     expect(report.holdings.moved).toBe(2);
     expect(report.digests.moved).toBe(2);
     expect(await count(HoldingModel, ownerId)).toBe(0);
@@ -72,7 +72,7 @@ describe('assignDefaultUserData (migration)', () => {
   });
 
   it('fails clearly when the account does not exist', async () => {
-    await expect(assignDefaultUserData('nobody@example.com')).rejects.toThrow(/Sign up in the app first/);
+    await expect(assignDefaultUserData('nobody')).rejects.toThrow(/Sign up in the app first/);
     expect(await count(HoldingModel, LEGACY)).toBe(2);
   });
 });

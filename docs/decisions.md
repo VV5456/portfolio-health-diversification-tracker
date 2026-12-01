@@ -158,7 +158,7 @@
 ---
 
 ### ADR-14: Multi-user accounts with our own JWT-in-cookie auth
-* **Status:** Accepted (Nov 2026). Supersedes the single-user `default-user` model.
+* **Status:** Accepted (Nov 2026). Supersedes the single-user `default-user` model. **Its email parts (verification, emailed reset) are superseded by ADR-16.**
 * **Context:** The app was going to real public users, who need private portfolios. The options were a hosted identity provider (Auth0, Clerk, Cognito) or our own email-and-password auth.
 * **Decision:** Own auth.
   * **Passwords:** bcrypt at cost 12, from 10 characters up to the 72-byte bcrypt limit. Login always runs one bcrypt comparison, so timing doesn't reveal accounts.
@@ -172,7 +172,7 @@
 ---
 
 ### ADR-15: Protect the shared AI quota (failover chain, per-user limits, summary cache)
-* **Status:** Accepted (Nov 2026). Extends ADR-10, since Groq is no longer the only provider.
+* **Status:** Accepted (Nov 2026). Extends ADR-10, since Groq is no longer the only provider. **The verified-email requirement for chat is replaced by the app-wide cap in ADR-16.**
 * **Context:** Every user shares the same free-tier LLM quotas. Groq limits are per **account and model** (about 8k tokens a minute and 1,000 requests a day), so extra keys add no capacity. Without protection, one user or script could make the AI unusable for everyone, and every dashboard load cost an LLM call.
 * **Decision:**
   * **Provider-agnostic adapter.** `OpenAICompatibleAdapter` with Groq and Gemini presets, behind a **`FailoverProvider`**. It tries the next provider on rate limits, timeouts, 5xx or auth errors, with cooldowns (`retry-after` for rate limits, 5 min for auth failures). The chains are configured by `LLM_SUMMARY_CHAIN` / `LLM_CHAT_CHAIN`.
@@ -182,6 +182,19 @@
     * Entries live 30 minutes. Only AI answers are cached, never fallbacks, and concurrent misses are coalesced.
   * The summary **prompt is generated from the validator's banned-word list**, so the model is told about every word that would get its answer rejected.
 * **Consequences:** Capacity is roughly the sum of all models in the chain. Abuse is bounded per account. Dashboard loads mostly cost no LLM call. The summary text can be up to 30 minutes older than the live numbers, which is why the card says when it was written. Gemini's free tier may use prompts for training, and the Privacy page discloses that.
+
+---
+
+### ADR-16: Username accounts with recovery codes and an app-wide AI cap (no email)
+* **Status:** Accepted (Dec 2026). Supersedes the email parts of ADR-14 and the verified-only chat in ADR-15.
+* **Context:** The app is a portfolio project. Real email delivery needs a domain verified with a provider (Resend), which costs money and setup, and without it the verification and reset emails can't reach anyone. Email had been doing two jobs: **password recovery** and **spam protection** (chat was limited to verified emails, so mass-created accounts couldn't spend the shared AI quota).
+* **Decision:** Sign up with a **username and password**, and collect no email.
+  * **Recovery:** a one-time **recovery code**, shown once at sign-up (like 2FA backup codes).
+    * 20 characters, ~99 bits, and only the SHA-256 is stored.
+    * One atomic update checks the code, sets the new password, replaces the code and bumps `tokenVersion`.
+    * A logged-in user can issue a new code by re-entering their password.
+  * **Spam protection:** an **app-wide daily AI cap** (`GLOBAL_AI_DAILY_LIMIT`) covering chat turns and new dashboard summaries. It sits on top of the per-user minute limits, the per-user daily limits and the per-IP sign-up limit. It's the same atomic `$inc` counter as the per-user quota, under a reserved key. When it's reached, chat returns `AI_DAILY_CAP_REACHED` and summaries are rule-based until midnight IST; the numbers keep working.
+* **Consequences:** There's no external email dependency, no domain, and no personal contact data stored, and sign-up takes seconds. If a user loses both the password and the code, the account can't be recovered. The worst case of abuse is that the AI pauses for everyone until midnight, not a provider bill or a ban. Email verification can come back later if the app gets real public users; that version is in the git history.
 
 ---
 

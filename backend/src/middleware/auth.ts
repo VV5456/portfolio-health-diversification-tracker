@@ -26,15 +26,6 @@ export function createRequireAuth({ userRepo, jwtSecret }: AuthMiddlewareDeps): 
   };
 }
 
-/** For features that spend shared resources (the AI assistant): email must be verified. */
-export const requireVerified: RequestHandler = (req, _res, next) => {
-  if (!req.user) return next(new ApiError(401, 'UNAUTHENTICATED', 'Please log in.'));
-  if (!req.user.emailVerified) {
-    return next(new ApiError(403, 'EMAIL_NOT_VERIFIED', 'Please verify your email address to use this feature.'));
-  }
-  next();
-};
-
 /**
  * The authenticated user's id, for data routes. Data is ALWAYS scoped by this id, never by
  * anything in the URL, body or (for chat) the model's tool arguments, so one user can't

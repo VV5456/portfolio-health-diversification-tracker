@@ -5,14 +5,15 @@ import { User } from '../types';
 interface AuthState {
   /** null = logged out; undefined = still checking the session on first load. */
   user: User | null | undefined;
-  login: (email: string, password: string) => Promise<User>;
-  signup: (email: string, password: string) => Promise<User>;
+  login: (username: string, password: string) => Promise<User>;
+  /** Creates the account; the caller shows the recovery code, then calls setUser(user). */
+  signup: (username: string, password: string) => Promise<{ user: User; recoveryCode: string }>;
   logout: () => Promise<void>;
   logoutEverywhere: () => Promise<void>;
   deleteAccount: (password: string) => Promise<void>;
-  /** Replace the user after a server change (verified email, password reset). */
+  /** Set the user after sign-up or recovery (once the recovery code has been shown). */
   setUser: (user: User | null) => void;
-  /** Re-read /auth/me (e.g. after verifying the email in another tab). */
+  /** Re-read /auth/me. */
   refresh: () => Promise<void>;
 }
 
@@ -45,16 +46,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       user,
       setUser,
       refresh,
-      login: async (email, password) => {
-        const u = await authApi.login(email, password);
+      login: async (username, password) => {
+        const u = await authApi.login(username, password);
         setUser(u);
         return u;
       },
-      signup: async (email, password) => {
-        const u = await authApi.signup(email, password);
-        setUser(u);
-        return u;
-      },
+      // Not logged into the UI yet: the sign-up page must show the recovery code first
+      // (setting the user now would redirect away from it).
+      signup: (username, password) => authApi.signup(username, password),
       logout: async () => {
         await authApi.logout().catch(() => undefined);
         setUser(null);

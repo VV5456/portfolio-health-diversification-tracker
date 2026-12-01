@@ -2,7 +2,6 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { loadEnv, getConfig, resolveJwtSecret } from './config/env.js';
 import { UserRepository } from './repositories/userRepository.js';
-import { createEmailService, resolveAppBaseUrl } from './services/email/emailService.js';
 import { createApp } from './app.js';
 import { connectMongo, disconnectMongo, isMongoConnected } from './db/mongo.js';
 import { HoldingsRepository } from './repositories/holdingsRepository.js';
@@ -15,6 +14,7 @@ import { DigestRepository } from './repositories/digestRepository.js';
 import { startDigestCron } from './jobs/weeklyDigest.js';
 import { ChatService } from './services/chat/chatService.js';
 import { ChatQuota } from './services/quota/chatQuota.js';
+import { GlobalAiBudget } from './services/quota/globalAiBudget.js';
 import { UsageRepository } from './repositories/usageRepository.js';
 import { SummaryCacheRepository } from './repositories/summaryCacheRepository.js';
 import { CachedSummaryService } from './services/summary/cachedSummaryService.js';
@@ -24,9 +24,6 @@ async function main() {
   const config = getConfig();
   // Fail fast (before connecting anything) if production has no strong session secret.
   const jwtSecret = resolveJwtSecret(config, () => randomBytes(48).toString('base64url'));
-  // Likewise for email: production needs Resend and a real https address for links.
-  const emailService = createEmailService(config);
-  const appBaseUrl = resolveAppBaseUrl(config);
 
   await connectMongo(config.mongoUri);
   console.log(`[db] connected to ${config.mongoUri.replace(/\/\/[^@]*@/, '//***@')}`);
@@ -51,9 +48,12 @@ async function main() {
   });
   console.log(`[llm] summary chain: ${summaryProvider.labels.join(' → ')}`);
   console.log(`[llm] chat chain:    ${chatProvider.labels.join(' → ')}`);
-  console.log(`[email] ${emailService.name === 'resend' ? 'sending with Resend' : 'dev mode: emails are printed here, not sent'} (links → ${appBaseUrl})`);
+  console.log(`[ai] app-wide daily cap: ${config.globalAiDailyLimit} AI operations; per user: ${config.chatDailyLimit} chat questions`);
 
   const accountData = new AccountDataRepository();
+  const usageRepo = new UsageRepository();
+  // One app-wide AI budget shared by chat and dashboard summaries.
+  const aiBudget = new GlobalAiBudget(usageRepo, { dailyLimit: config.globalAiDailyLimit });
   const deps = {
     accountData,
     holdingsRepo,
@@ -62,9 +62,11 @@ async function main() {
     marketData,
     // Reuse a user's AI summary while their portfolio is unchanged (saves most LLM calls).
     llmService: new CachedSummaryService(new LLMService(summaryProvider), new SummaryCacheRepository(), {
-      ttlMs: config.summaryCacheTtlMinutes * 60_000
+      ttlMs: config.summaryCacheTtlMinutes * 60_000,
+      budget: aiBudget
     }),
-    chatQuota: new ChatQuota(new UsageRepository(), { dailyLimit: config.chatDailyLimit }),
+    chatQuota: new ChatQuota(usageRepo, { dailyLimit: config.chatDailyLimit }),
+    aiBudget,
     chatService: new ChatService({
       provider: chatProvider,
       holdingsRepo,
@@ -76,8 +78,6 @@ async function main() {
     session: { secret: jwtSecret, ttlDays: config.sessionTtlDays, secureCookies: config.nodeEnv === 'production' },
     bcryptRounds: config.bcryptRounds,
     authRateLimitPerMin: config.authRateLimitPerMin,
-    emailService,
-    appBaseUrl,
     isDbReady: isMongoConnected
   };
 

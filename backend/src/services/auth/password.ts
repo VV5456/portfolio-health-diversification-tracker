@@ -24,7 +24,7 @@ export function verifyPassword(password: string, hash: string): Promise<boolean>
 }
 
 /**
- * Compared against when the email doesn't exist, so "unknown email" takes as long as
+ * Compared against when the username doesn't exist, so "unknown user" takes as long as
  * "wrong password" and response timing doesn't reveal which accounts exist.
  */
 export const DUMMY_HASH = bcrypt.hashSync('timing-equalizer-not-a-real-password', 10);

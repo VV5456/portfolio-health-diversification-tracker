@@ -5,7 +5,7 @@ import { UsageModel } from '../../src/models/Usage.js';
 const ask = (content: string) => ({ messages: [{ role: 'user', content }] });
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Protecting the shared AI quota: verified-only chat, a daily allowance per user, and summary caching. */
+/** Protecting the shared AI quota: a daily allowance per user, an app-wide daily cap, and summary caching. */
 describe('Shared AI quota protection', () => {
   useInMemoryMongo();
 
@@ -15,27 +15,10 @@ describe('Shared AI quota protection', () => {
     t.marketData.prices = { TCS: 400, HDFCBANK: 200, INFY: 1500 };
   });
 
-  describe('chat needs a verified email', () => {
-    it('403 EMAIL_NOT_VERIFIED; the model is not called and nothing is counted', async () => {
-      const user = await signedInAgent(t.app, 'new@example.com');
-      const res = await user.post('/api/chat').send(ask('hi'));
-      expect(res.status).toBe(403);
-      expect(res.body.error.code).toBe('EMAIL_NOT_VERIFIED');
-      expect(t.chatModel.calls).toHaveLength(0);
-      expect(await UsageModel.countDocuments()).toBe(0);
-    });
-
-    it('works once the email is verified through the real link', async () => {
-      const user = await signedInAgent(t.app, 'new@example.com');
-      await user.post('/api/auth/verify-email').send({ token: t.email.lastToken('new@example.com', '/verify-email') }).expect(200);
-      expect((await user.post('/api/chat').send(ask('hi'))).status).toBe(200);
-    });
-  });
-
   describe('daily chat allowance', () => {
     let asha: SignedInAgent;
     beforeEach(async () => {
-      asha = await signedInAgent(t.app, 'asha@example.com', { verified: true });
+      asha = await signedInAgent(t.app, 'asha');
     });
 
     it('counts down, then refuses with 429 DAILY_LIMIT_REACHED and a Retry-After until midnight IST', async () => {
@@ -70,7 +53,7 @@ describe('Shared AI quota protection', () => {
       await asha.post('/api/chat').send(ask('1'));
       await asha.post('/api/chat').send(ask('2'));
       expect((await asha.post('/api/chat').send(ask('3'))).status).toBe(429);
-      const ravi = await signedInAgent(t.app, 'ravi@example.com', { verified: true });
+      const ravi = await signedInAgent(t.app, 'ravi');
       expect((await ravi.post('/api/chat').send(ask('1'))).status).toBe(200);
     });
 
@@ -83,12 +66,66 @@ describe('Shared AI quota protection', () => {
     });
   });
 
+  describe('app-wide daily AI cap (sign-up needs no email, so accounts are cheap)', () => {
+    let capped: ReturnType<typeof buildTestApp>;
+    beforeEach(() => {
+      capped = buildTestApp({ chatDailyLimit: 30, globalAiDailyLimit: 2 });
+      capped.marketData.prices = { TCS: 400 };
+    });
+
+    it('is shared by every account: once used up, nobody gets AI chat until midnight IST', async () => {
+      const a = await signedInAgent(capped.app, 'asha');
+      const b = await signedInAgent(capped.app, 'ravi');
+      await a.post('/api/chat').send(ask('1')).expect(200);
+      await b.post('/api/chat').send(ask('2')).expect(200);
+
+      const blocked = await signedInAgent(capped.app, 'third');
+      const res = await blocked.post('/api/chat').send(ask('3'));
+      expect(res.status).toBe(429);
+      expect(res.body.error.code).toBe('AI_DAILY_CAP_REACHED');
+      expect(capped.chatModel.calls).toHaveLength(2);
+
+      // The refused user's own allowance was not used up.
+      capped.clock.advance(24 * 60 * 60 * 1000);
+      expect((await blocked.post('/api/chat').send(ask('next day'))).body.quota.remaining).toBe(29);
+    });
+
+    it('creating many accounts does not get around it', async () => {
+      for (let i = 0; i < 4; i++) {
+        const u = await signedInAgent(capped.app, `bot${i}`);
+        await u.post('/api/chat').send(ask('hi'));
+      }
+      expect(capped.chatModel.calls).toHaveLength(2);
+    });
+
+    it('a turn the AI could not answer is given back to the app-wide budget too', async () => {
+      const a = await signedInAgent(capped.app, 'asha');
+      capped.chatModel.queue = [new Error('Groq HTTP 503'), new Error('Groq HTTP 503')];
+      await a.post('/api/chat').send(ask('fails 1')).expect(200);
+      await a.post('/api/chat').send(ask('fails 2')).expect(200);
+      await a.post('/api/chat').send(ask('works')).expect(200);
+      await a.post('/api/chat').send(ask('works')).expect(200);
+      expect((await a.post('/api/chat').send(ask('capped'))).body.error.code).toBe('AI_DAILY_CAP_REACHED');
+    });
+
+    it('new dashboard summaries count too: when the cap is used up they are rule-based, the numbers still work', async () => {
+      const a = await signedInAgent(capped.app, 'asha');
+      await a.post('/api/chat').send(ask('1')).expect(200);
+      await a.post('/api/chat').send(ask('2')).expect(200);
+      await a.post('/api/holdings').send({ stockSymbol: 'TCS', quantity: 10, avgBuyPrice: 300 }).expect(200);
+      const res = await a.get('/api/analysis').expect(200);
+      expect(res.body.totalValue).toBe(4000);
+      expect(res.body.aiSummarySource).toBe('fallback');
+      expect(capped.llm.calls).toBe(0);
+    });
+  });
+
   describe('AI summary cache', () => {
     let asha: SignedInAgent;
     const analysis = async (who: SignedInAgent = asha) => (await who.get('/api/analysis').expect(200)).body;
 
     beforeEach(async () => {
-      asha = await signedInAgent(t.app, 'asha@example.com');
+      asha = await signedInAgent(t.app, 'asha');
       await asha.post('/api/holdings').send({ stockSymbol: 'TCS', quantity: 20, avgBuyPrice: 300 }).expect(200);
       await asha.post('/api/targets').send([{ category: 'IT', targetPercent: 60 }]).expect(200);
     });
@@ -146,7 +183,7 @@ describe('Shared AI quota protection', () => {
 
     it('is per user: an identical portfolio of another user gets its own summary', async () => {
       await analysis();
-      const ravi = await signedInAgent(t.app, 'ravi@example.com');
+      const ravi = await signedInAgent(t.app, 'ravi');
       await ravi.post('/api/holdings').send({ stockSymbol: 'TCS', quantity: 20, avgBuyPrice: 300 }).expect(200);
       await ravi.post('/api/targets').send([{ category: 'IT', targetPercent: 60 }]).expect(200);
       await analysis(ravi);

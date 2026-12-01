@@ -116,10 +116,9 @@ export interface ChatResponse {
   quota?: { limit: number; remaining: number; resetsAt: string };
 }
 
-/** The logged-in account (never contains the password or tokens). */
+/** The logged-in account (never contains the password or recovery code). */
 export interface User {
   id: string;
-  email: string;
-  emailVerified: boolean;
+  username: string;
   createdAt: string;
 }
