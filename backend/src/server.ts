@@ -10,7 +10,7 @@ import { TargetsRepository } from './repositories/targetsRepository.js';
 import { MarketDataService } from './services/marketDataService.js';
 import { LLMService } from './services/llmService.js';
 import { buildProviderChain } from './services/llm/providerChain.js';
-import { DEFAULT_USER_ID } from './config/constants.js';
+import { AccountDataRepository } from './repositories/accountDataRepository.js';
 import { DigestRepository } from './repositories/digestRepository.js';
 import { startDigestCron } from './jobs/weeklyDigest.js';
 import { ChatService } from './services/chat/chatService.js';
@@ -53,7 +53,9 @@ async function main() {
   console.log(`[llm] chat chain:    ${chatProvider.labels.join(' → ')}`);
   console.log(`[email] ${emailService.name === 'resend' ? 'sending with Resend' : 'dev mode: emails are printed here, not sent'} (links → ${appBaseUrl})`);
 
+  const accountData = new AccountDataRepository();
   const deps = {
+    accountData,
     holdingsRepo,
     targetsRepo,
     digestRepo: new DigestRepository(),
@@ -91,10 +93,10 @@ async function main() {
   });
 
   // Weekly digest (replaces EventBridge + the analyzer Lambda). Same deps, same engine.
-  // Still single-user (the legacy default-user) until the multi-user digest replaces it.
+  // Every verified user with holdings, 2 at a time; cached summaries are reused.
   const digestTask = startDigestCron(
     { enabled: config.enableDigestCron, expression: config.digestCron, timezone: config.digestTimezone },
-    { ...deps, userId: DEFAULT_USER_ID }
+    { ...deps, listUserIds: () => accountData.listDigestUserIds() }
   );
   console.log(
     digestTask

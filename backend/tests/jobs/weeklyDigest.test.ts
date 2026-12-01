@@ -98,15 +98,15 @@ describe('Weekly digest job', () => {
     const opts = { enabled: true, expression: '0 9 * * 1', timezone: 'Asia/Kolkata' };
 
     it('returns null when disabled', () => {
-      expect(startDigestCron({ ...opts, enabled: false }, deps)).toBeNull();
+      expect(startDigestCron({ ...opts, enabled: false }, { ...deps, listUserIds: async () => [] })).toBeNull();
     });
 
     it('fails fast on an invalid cron expression', () => {
-      expect(() => startDigestCron({ ...opts, expression: 'every monday' }, deps)).toThrow(/Invalid DIGEST_CRON/);
+      expect(() => startDigestCron({ ...opts, expression: 'every monday' }, { ...deps, listUserIds: async () => [] })).toThrow(/Invalid DIGEST_CRON/);
     });
 
     it('schedules a stoppable task for a valid expression', async () => {
-      const task = startDigestCron(opts, deps);
+      const task = startDigestCron(opts, { ...deps, listUserIds: async () => [] });
       expect(task).not.toBeNull();
       expect(task!.name).toBe('weekly-digest');
       await task!.stop();

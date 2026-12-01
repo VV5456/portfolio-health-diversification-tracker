@@ -3,6 +3,7 @@ import { computeAnalysis } from '../engine/computeAnalysis.js';
 import { createProductionPriceFetcher, MarketDataService } from '../services/marketDataService.js';
 import { SummaryExplainer } from '../services/llmService.js';
 import { Digest, IDigestRepository, IHoldingsRepository, ITargetsRepository } from '../types/index.js';
+import { mapWithConcurrency } from '../utils/mapWithConcurrency.js';
 
 export interface DigestDeps {
   userId: string;
@@ -24,7 +25,7 @@ export async function runDigest(deps: DigestDeps, now: () => Date = () => new Da
   const analysis = await computeAnalysis(userId, holdingsRepo, targetsRepo, priceFetcher, llmService);
 
   if (analysis.holdings.length === 0) {
-    console.log('[digest] no holdings; skipping');
+    console.log(`[digest] ${userId}: no holdings; skipping`);
     return null;
   }
 
@@ -45,10 +46,49 @@ export async function runDigest(deps: DigestDeps, now: () => Date = () => new Da
   };
   await digestRepo.saveDigest(digest);
   console.log(
-    `[digest] saved: value ₹${digest.totalValue}, ${digest.gainLossPercent}% gain/loss, ` +
+    `[digest] ${userId}: saved, value ₹${digest.totalValue}, ${digest.gainLossPercent}% gain/loss, ` +
       `concentration ${digest.concentration.flag}, summary from ${digest.aiSummarySource}`
   );
   return digest;
+}
+
+/** The digest for every eligible user: everything runDigest needs except the user. */
+export type DigestJobDeps = Omit<DigestDeps, 'userId'> & {
+  /** Who gets a digest (in production: verified accounts that have holdings). */
+  listUserIds: () => Promise<string[]>;
+  /** Users processed at once. Low, because each may need an LLM call on a shared quota. */
+  concurrency?: number;
+};
+
+export interface DigestRunReport {
+  users: number;
+  saved: number;
+  skipped: number;
+  failed: number;
+}
+
+/**
+ * One weekly run for all users. A failure for one user (a bad symbol, a DB hiccup) is logged
+ * and counted, and never stops the others.
+ */
+export async function runDigestForAllUsers(deps: DigestJobDeps, now: () => Date = () => new Date()): Promise<DigestRunReport> {
+  const { listUserIds, concurrency = 2, ...shared } = deps;
+  const userIds = await listUserIds();
+  const report: DigestRunReport = { users: userIds.length, saved: 0, skipped: 0, failed: 0 };
+
+  await mapWithConcurrency(userIds, concurrency, async (userId) => {
+    try {
+      const digest = await runDigest({ ...shared, userId }, now);
+      if (digest) report.saved++;
+      else report.skipped++;
+    } catch (err) {
+      report.failed++;
+      console.error(`[digest] ${userId}: failed: ${(err as Error)?.message}`);
+    }
+  });
+
+  console.log(`[digest] run complete: ${report.users} users, ${report.saved} saved, ${report.skipped} skipped, ${report.failed} failed`);
+  return report;
 }
 
 export interface DigestScheduleOptions {
@@ -63,7 +103,7 @@ export interface DigestScheduleOptions {
  * EventBridge rule + analyzer Lambda). Returns the task so the server can stop it
  * on shutdown, or null when disabled. An invalid expression fails fast at startup.
  */
-export function startDigestCron(options: DigestScheduleOptions, deps: DigestDeps): ScheduledTask | null {
+export function startDigestCron(options: DigestScheduleOptions, deps: DigestJobDeps): ScheduledTask | null {
   if (!options.enabled) return null;
   if (!cron.validate(options.expression)) {
     throw new Error(`Invalid DIGEST_CRON expression: "${options.expression}"`);
@@ -73,7 +113,7 @@ export function startDigestCron(options: DigestScheduleOptions, deps: DigestDeps
     options.expression,
     async () => {
       try {
-        await runDigest(deps);
+        await runDigestForAllUsers(deps);
       } catch (err) {
         // A failed run must never crash the API; the next scheduled run tries again.
         console.error('[digest] run failed:', err);

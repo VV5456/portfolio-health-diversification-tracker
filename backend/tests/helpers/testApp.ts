@@ -15,6 +15,7 @@ import { UsageRepository } from '../../src/repositories/usageRepository.js';
 import { SummaryCacheRepository } from '../../src/repositories/summaryCacheRepository.js';
 import { ChatQuota } from '../../src/services/quota/chatQuota.js';
 import { CachedSummaryService } from '../../src/services/summary/cachedSummaryService.js';
+import { AccountDataRepository } from '../../src/repositories/accountDataRepository.js';
 
 /** A plain user id for tests that call jobs/repositories directly (no HTTP, no session). */
 export const TEST_USER = 'test-user';
@@ -168,6 +169,7 @@ export function buildTestApp(
     bcryptRounds: 4,
     authRateLimitPerMin: options.authRateLimitPerMin ?? 1000,
     emailService: email,
+    accountData: new AccountDataRepository(),
     appBaseUrl: TEST_APP_BASE_URL,
     now,
     isDbReady: options.isDbReady

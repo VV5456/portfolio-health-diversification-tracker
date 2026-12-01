@@ -10,6 +10,7 @@ import { createAuthRouter } from './auth.js';
 import { IUserRepository } from '../repositories/userRepository.js';
 import { SessionConfig } from '../services/auth/session.js';
 import { EmailService } from '../services/email/emailService.js';
+import { IAccountDataRepository } from '../repositories/accountDataRepository.js';
 
 export type ApiDeps = HoldingsControllerDeps &
   AnalysisControllerDeps &
@@ -25,6 +26,7 @@ export type ApiDeps = HoldingsControllerDeps &
     authRateLimitPerMin?: number;
     emailService: EmailService;
     appBaseUrl: string;
+    accountData: IAccountDataRepository;
     /** Injected in tests to move time forward (token expiry, email cooldowns). */
     now?: () => number;
   };

@@ -12,6 +12,7 @@ import {
   PASSWORD_RESET_TTL_MS
 } from '../services/auth/oneTimeToken.js';
 import { EmailService } from '../services/email/emailService.js';
+import { IAccountDataRepository } from '../repositories/accountDataRepository.js';
 import { passwordResetEmail, verificationEmail } from '../services/email/templates.js';
 
 export interface AuthControllerDeps {
@@ -20,6 +21,8 @@ export interface AuthControllerDeps {
   /** bcrypt cost factor: 12 in production, low in tests. */
   bcryptRounds: number;
   emailService: EmailService;
+  /** Deletes an account and all its data. */
+  accountData: Pick<IAccountDataRepository, 'deleteAccount'>;
   /** Public address of the app, for links in emails (no trailing slash). */
   appBaseUrl: string;
   /** Injected in tests to move time forward. */
@@ -49,7 +52,7 @@ function validateCredentials(body: any): ErrorDetail[] {
 }
 
 export function createAuthController(deps: AuthControllerDeps) {
-  const { userRepo, session, bcryptRounds, emailService, appBaseUrl } = deps;
+  const { userRepo, session, bcryptRounds, emailService, appBaseUrl, accountData } = deps;
   const now = deps.now ?? Date.now;
   const startSession = (res: Response, userId: string, tokenVersion: number) => {
     res.cookie(SESSION_COOKIE, signSession(userId, tokenVersion, session), sessionCookieOptions(session));
@@ -184,6 +187,23 @@ export function createAuthController(deps: AuthControllerDeps) {
       if (!user) throw invalidToken('password reset');
       startSession(res, user.id, user.tokenVersion);
       res.json({ user: toPublicUser(user) });
+    },
+
+    /**
+     * DELETE /api/auth/me { password } (authenticated): permanently deletes the account and all
+     * its data. The password is asked again so a stolen session alone can't destroy the account.
+     * 403 (not 401) for a wrong password, so the app doesn't treat it as "logged out".
+     */
+    deleteAccount: async (req: Request, res: Response) => {
+      const user = await userRepo.findById(req.user!.id);
+      if (!user) throw new ApiError(401, 'UNAUTHENTICATED', 'Please log in.');
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      if (!(await verifyPassword(password, user.passwordHash))) {
+        throw new ApiError(403, 'INVALID_PASSWORD', 'Incorrect password. Your account was not deleted.');
+      }
+      const deleted = await accountData.deleteAccount(user.id);
+      res.clearCookie(SESSION_COOKIE, clearOptions);
+      res.json({ status: 'ok', message: 'Your account and all its data have been deleted.', deleted });
     },
 
     /** GET /api/auth/me (authenticated) */

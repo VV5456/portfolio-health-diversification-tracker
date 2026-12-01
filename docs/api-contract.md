@@ -131,6 +131,8 @@ This endpoint always returns 200 unless something unexpected fails. Provider out
 
 ## `GET /api/digests?limit=5`
 
+The weekly job (`DIGEST_CRON`, or `npm run digest`) saves one digest per **verified account that has holdings**, two users at a time. A failure for one user is logged and doesn't stop the others. Summaries come from the per-user summary cache when it's fresh.
+
 `200 { "digests": Digest[] }`, newest first. `limit` is clamped to 1–52 and defaults to 5.
 
 ```ts
@@ -222,6 +224,7 @@ interface PublicUser { id: string; email: string; emailVerified: boolean; create
 | POST | `/api/auth/logout` | none | n/a | `200`, cookie cleared | n/a |
 | POST | `/api/auth/logout-all` | session | n/a | `200`, **every** session on every device invalidated | 401 |
 | GET | `/api/auth/me` | session | n/a | `200 { user }` | 401 `UNAUTHENTICATED` |
+| DELETE | `/api/auth/me` | session | `{ password }` | `200 { status, message, deleted: { holdings, targets, digests, usage, summaries, user } }`, cookie cleared. **Permanent.** | 401, 403 `INVALID_PASSWORD` (nothing deleted; 403 so the app doesn't treat it as a logout), 429 |
 | POST | `/api/auth/verify-email` | none | `{ token }` | `200 { user }` with `emailVerified: true` | 400 `INVALID_TOKEN` (unknown, used, expired or malformed), 429 |
 | POST | `/api/auth/resend-verification` | session | n/a | `200 { status }`, or `200 { status, alreadyVerified: true }` | 401, 429 `RATE_LIMITED` (one email a minute), 503 `EMAIL_UNAVAILABLE` |
 | POST | `/api/auth/forgot-password` | none | `{ email }` | **always** `200 { status, message }`, whether or not the account exists | 400 `INVALID_INPUT` (not an email address), 429 |

@@ -12,7 +12,7 @@ export interface AuthRouterDeps extends AuthControllerDeps {
  * /api/auth
  *   POST /signup   POST /login   POST /logout                           (public)
  *   POST /verify-email   POST /forgot-password   POST /reset-password     (public)
- *   GET  /me   POST /logout-all   POST /resend-verification              (authenticated)
+ *   GET  /me   POST /logout-all   POST /resend-verification   DELETE /me   (authenticated)
  * Everything that checks a password, token or email is rate-limited per client IP.
  */
 export function createAuthRouter(deps: AuthRouterDeps): Router {
@@ -29,5 +29,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
   router.post('/resend-verification', limiter, deps.requireAuth, auth.resendVerification);
   router.post('/logout-all', deps.requireAuth, auth.logoutAll);
   router.get('/me', deps.requireAuth, auth.me);
+  // Rate-limited: a stolen session must not be able to brute-force the password here.
+  router.delete('/me', limiter, deps.requireAuth, auth.deleteAccount);
   return router;
 }

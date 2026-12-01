@@ -1207,3 +1207,36 @@ The rule from now on is **a real end-to-end test after every phase**: the browse
 
 **Interview angle:**
 - *"How do you stop one user exhausting a shared LLM quota?"* Chat is limited to verified accounts. There's a per-user per-minute limit, keyed on the account rather than the IP, and an atomic per-user daily quota in MongoDB with a TTL index, refunded when the AI fails. Dashboard summaries are cached per user with a key that's a hash of their holdings and targets, so it invalidates itself on edits and ignores price ticks. Concurrent misses are coalesced, and behind all that sits the Groq→Gemini failover chain.
+
+---
+
+## 34. feat(accounts): weekly digest for every user, and account deletion (phase F)
+
+**What changed:**
+- `runDigestForAllUsers()` runs the digest for every **verified account with holdings**, using `mapWithConcurrency` at 2. It catches errors **per user**, so one failure is logged and counted while the others still get their digest, and it returns `{users, saved, skipped, failed}`. The cron job and `npm run digest` both use it. The legacy `default-user` is no longer included (phase H moves its data to the owner's account).
+- `AccountDataRepository`:
+  - `listDigestUserIds()` returns the users who have holdings **and** a verified email.
+  - `deleteAccount(userId)` deletes from every collection in `USER_DATA_MODELS` (holdings, targets, digests, usage, summaries), then the user record **last**. If something fails midway, the user is still signed in and can retry, and deletion is idempotent.
+- `DELETE /api/auth/me { password }`: the password is asked again, so a stolen session alone can't destroy the account. A wrong password gets **403** `INVALID_PASSWORD` rather than 401, so the app doesn't treat it as "logged out". It's rate-limited, clears the cookie, and returns the per-collection counts.
+- **Guard test:** it lists every registered Mongoose model with a `userId` field and checks that account deletion covers exactly that set. A per-user collection added later can't be forgotten.
+
+**Why:** The digest has to serve every user, not one hard-coded id. Users also need to be able to remove their data. That's a basic privacy expectation, and the privacy page (phase G) promises it.
+
+**Verification:**
+- `npm test` gives 365/365 (9 new). Mutation-checked with three bugs: forgetting the `usage` collection (the deletion test **and** the guard test failed), letting one user's failure abort the run, and skipping the password check. Each was caught.
+- **Live** (real MongoDB, Yahoo prices and Groq):
+  - Two accounts were verified through the **real emailed links**, then each added a holding.
+  - `npm run digest` gave `2 users, 2 saved, 0 failed`, each with an AI summary, and `default-user` wasn't included.
+  - `DELETE /api/auth/me` with a wrong password gave 403. With the right one it gave 200 and `{holdings:1, digests:1, summaries:1, user:1, …}`, and the old session then got 401.
+  - The other user's holdings, digest and summary were intact.
+  - Afterwards, only `default-user` data remained.
+
+**Concepts:**
+- **Failure isolation in batch jobs.** Wrap each unit of work, not the whole loop. One bad record shouldn't cost everyone else their result, and the report makes partial failure visible.
+- **Bounded concurrency.** It's fast enough, and it doesn't burst a shared LLM quota or price API.
+- **Order of destructive steps.** Delete dependent data first and the identity last, so a partial failure leaves a state the user can retry from.
+- **Re-authentication for dangerous actions.** Changing a password or deleting an account asks for the password again, even with a valid session.
+- **Tests that guard the future.** The model-coverage test isn't about today's code. It fails the day someone adds a per-user collection and forgets to delete it.
+
+**Interview angle:**
+- *"How does account deletion work?"* The user re-enters their password, and the endpoint is rate-limited. Then every per-user collection is deleted and the user record last, so a partial failure is retryable. A test checks the deletion list against every Mongoose model that has a `userId`, so new collections can't be missed.
