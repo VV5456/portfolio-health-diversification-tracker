@@ -4,8 +4,8 @@ import { createTargetsController } from '../controllers/targetsController.js';
 import { createAnalysisController, AnalysisControllerDeps } from '../controllers/analysisController.js';
 import { createDigestController, DigestControllerDeps } from '../controllers/digestController.js';
 import { createChatController, ChatControllerDeps } from '../controllers/chatController.js';
-import { createRateLimiter } from '../middleware/rateLimit.js';
-import { createRequireAuth } from '../middleware/auth.js';
+import { byUserOrIp, createRateLimiter } from '../middleware/rateLimit.js';
+import { createRequireAuth, requireVerified } from '../middleware/auth.js';
 import { createAuthRouter } from './auth.js';
 import { IUserRepository } from '../repositories/userRepository.js';
 import { SessionConfig } from '../services/auth/session.js';
@@ -16,7 +16,7 @@ export type ApiDeps = HoldingsControllerDeps &
   DigestControllerDeps &
   ChatControllerDeps & {
     isDbReady?: () => boolean;
-    /** Chat requests per client IP per minute (default 20). */
+    /** Chat requests per user per minute (default 20). */
     chatRateLimitPerMin?: number;
     /** Accounts and sessions. */
     userRepo: IUserRepository;
@@ -68,7 +68,14 @@ export function createApiRouter(deps: ApiDeps): Router {
 
   router.get('/analysis', analysis.get);
   router.get('/digests', digests.list);
-  router.post('/chat', createRateLimiter({ limit: deps.chatRateLimitPerMin ?? 20, what: 'chat messages' }), chat.send);
+  // The AI assistant spends shared provider quota: verified emails only, per-user minute limit,
+  // then the per-user daily allowance (inside the controller).
+  router.post(
+    '/chat',
+    requireVerified,
+    createRateLimiter({ limit: deps.chatRateLimitPerMin ?? 20, what: 'chat messages', keyBy: byUserOrIp }),
+    chat.send
+  );
 
   return router;
 }

@@ -32,8 +32,12 @@ export interface AppConfig {
   groqTimeoutMs: number;
   /** Model for the chatbot (needs reliable tool calling). */
   groqChatModel: string;
-  /** Chat requests allowed per client IP per minute. */
+  /** Chat requests allowed per user per minute. */
   chatRateLimitPerMin: number;
+  /** AI chat questions per user per day (IST). */
+  chatDailyLimit: number;
+  /** How long a validated AI summary is reused while the portfolio is unchanged. */
+  summaryCacheTtlMinutes: number;
   /** Optional separate Groq key for the chatbot (isolation/rotation; limits are per account). */
   groqChatApiKey: string;
   geminiApiKey: string;
@@ -76,6 +80,8 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     // argument names (e.g. "rupees_number"), costing extra round trips.
     groqChatModel,
     chatRateLimitPerMin: int(env.CHAT_RATE_LIMIT_PER_MIN, 20),
+    chatDailyLimit: int(env.CHAT_DAILY_LIMIT, 30),
+    summaryCacheTtlMinutes: int(env.SUMMARY_CACHE_TTL_MINUTES, 30),
     groqChatApiKey: env.GROQ_CHAT_API_KEY || '',
     geminiApiKey: env.GEMINI_API_KEY || '',
     geminiModel,

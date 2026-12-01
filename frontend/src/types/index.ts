@@ -56,6 +56,8 @@ export interface PortfolioAnalysis {
   aiSummary: string;
   /** 'llm' = validated AI text; 'fallback' = rule-based summary (AI unavailable or rejected). */
   aiSummarySource?: 'llm' | 'fallback';
+  /** When the AI summary was written (ISO). The server reuses it for up to 30 min while holdings are unchanged. */
+  aiSummaryGeneratedAt?: string;
   /** Holdings that could not be priced and are left out of the totals. */
   unpricedSymbols?: string[];
 }
@@ -110,4 +112,6 @@ export interface ChatResponse {
   source: 'llm' | 'guardrail' | 'fallback';
   scenario?: ScenarioResult;
   toolsUsed: string[];
+  /** The user's daily AI-question allowance after this answer. */
+  quota?: { limit: number; remaining: number; resetsAt: string };
 }

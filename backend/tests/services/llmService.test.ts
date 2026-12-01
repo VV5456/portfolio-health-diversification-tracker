@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { LLMService } from '../../src/services/llmService.js';
 import { LLMProvider } from '../../src/services/llm/llmProvider.js';
-import { validateLLMOutput } from '../../src/services/llmValidator.js';
+import { SUMMARY_BANNED_WORDS, validateLLMOutput } from '../../src/services/llmValidator.js';
 import { generateFallbackSummary } from '../../src/services/llmFallback.js';
 import { buildLLMPrompt } from '../../src/services/llmPrompt.js';
 import { GroqAdapter } from '../../src/services/llm/groqAdapter.js';
@@ -62,7 +62,10 @@ describe('LLM Explanation Layer (TASK 8 Audit & Hardening)', () => {
 
       expect(systemPrompt).toContain('You are a plain-language portfolio explainer');
       expect(systemPrompt).toContain('Never recommend buying, selling, or holding');
-      expect(systemPrompt).toContain('Never use the words "buy", "sell", "should invest", or "recommend"');
+      // The model is told about EVERY word the validator rejects (a summary saying "you hold 3 stocks"
+      // used to fall back because "hold" was banned but never mentioned in the prompt).
+      for (const word of SUMMARY_BANNED_WORDS) expect(systemPrompt).toContain(`"${word}"`);
+      expect(SUMMARY_BANNED_WORDS).toEqual(expect.arrayContaining(['buy', 'sell', 'hold', 'rebalance', 'recommend']));
       expect(systemPrompt).toContain('2-4 sentences');
 
       expect(userPrompt).toContain('152340');
@@ -185,7 +188,11 @@ describe('LLM Explanation Layer (TASK 8 Audit & Hardening)', () => {
         generateText: vi.fn().mockResolvedValue('Your portfolio is worth ₹1,52,340. IT makes up 52.51% of it.')
       };
       const result = await new LLMService(provider).explain(sampleAnalysis);
-      expect(result).toEqual({ summary: 'Your portfolio is worth ₹1,52,340. IT makes up 52.51% of it.', source: 'llm' });
+      expect(result).toEqual({
+        summary: 'Your portfolio is worth ₹1,52,340. IT makes up 52.51% of it.',
+        source: 'llm',
+        generatedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/)
+      });
     });
 
     it('reports source=fallback with the validation reason for banned output', async () => {

@@ -1,5 +1,5 @@
 import { normalizeCategory } from '../config/sectorLookup.js';
-import { LLMService, ExplanationResult } from '../services/llmService.js';
+import { ExplanationResult, SummaryExplainer } from '../services/llmService.js';
 import { generateFallbackSummary } from '../services/llmFallback.js';
 import { mapWithConcurrency } from '../utils/mapWithConcurrency.js';
 import {
@@ -53,9 +53,10 @@ async function resolvePrice(h: Holding, priceFetcher?: PriceFetcher): Promise<Pr
 
 async function summarize(
   analysis: Partial<PortfolioAnalysis>,
-  llmService?: LLMService
+  llmService: SummaryExplainer | undefined,
+  userId: string
 ): Promise<ExplanationResult> {
-  if (llmService) return llmService.explain(analysis);
+  if (llmService) return llmService.explain(analysis, { userId });
   return { summary: generateFallbackSummary(analysis), source: 'fallback' };
 }
 
@@ -71,7 +72,7 @@ export async function computeAnalysis(
   holdingsRepo: IHoldingsRepository,
   targetsRepo: ITargetsRepository,
   priceFetcher?: PriceFetcher,
-  llmService?: LLMService
+  llmService?: SummaryExplainer
 ): Promise<PortfolioAnalysis> {
   const [rawHoldings, rawTargets] = await Promise.all([
     holdingsRepo.getHoldings(userId),
@@ -103,7 +104,7 @@ export async function computeAnalysis(
       unpricedSymbols: []
     };
 
-    const { summary, source } = await summarize(emptyAnalysis, llmService);
+    const { summary, source } = await summarize(emptyAnalysis, llmService, userId);
     return { ...(emptyAnalysis as PortfolioAnalysis), aiSummary: summary, aiSummarySource: source };
   }
 
@@ -244,7 +245,7 @@ export async function computeAnalysis(
       source: 'fallback'
     };
   } else {
-    explanation = await summarize(partialAnalysis, llmService);
+    explanation = await summarize(partialAnalysis, llmService, userId);
   }
 
   return {
@@ -258,6 +259,7 @@ export async function computeAnalysis(
     targetDrift,
     aiSummary: explanation.summary,
     aiSummarySource: explanation.source,
+    ...(explanation.generatedAt ? { aiSummaryGeneratedAt: explanation.generatedAt } : {}),
     unpricedSymbols
   };
 }

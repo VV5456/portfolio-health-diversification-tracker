@@ -84,6 +84,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <AiSummaryCard
             aiSummary={analysis?.aiSummary}
             aiSummarySource={analysis?.aiSummarySource}
+            aiSummaryGeneratedAt={analysis?.aiSummaryGeneratedAt}
             isLoading={isLoading}
             onRetryAnalysis={onRetryAnalysis}
             analysisError={analysisError}

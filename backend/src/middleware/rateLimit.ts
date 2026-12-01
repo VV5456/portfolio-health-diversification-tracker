@@ -1,4 +1,4 @@
-import { RequestHandler } from 'express';
+import { Request, RequestHandler } from 'express';
 import { ApiError } from './errorHandler.js';
 
 export interface RateLimitOptions {
@@ -9,7 +9,12 @@ export interface RateLimitOptions {
   now?: () => number;
   /** What is being limited, for the error message ("Too many chat messages…"). */
   what?: string;
+  /** Bucket key for a request (default: client IP). */
+  keyBy?: (req: Request) => string;
 }
+
+/** Per logged-in user when there is one (rotating IPs doesn't help), else per IP. */
+export const byUserOrIp = (req: Request) => (req.user ? `user:${req.user.id}` : `ip:${req.ip ?? 'unknown'}`);
 
 /**
  * Fixed-window, in-memory rate limiter keyed by client IP.
@@ -17,12 +22,12 @@ export interface RateLimitOptions {
  * Protects the Groq free-tier quota from one user (or a script) spamming /api/chat.
  * In-memory is fine for a single instance; several instances would need a shared store (Redis).
  */
-export function createRateLimiter({ limit, windowMs = 60_000, now = Date.now, what = 'requests' }: RateLimitOptions): RequestHandler {
+export function createRateLimiter({ limit, windowMs = 60_000, now = Date.now, what = 'requests', keyBy }: RateLimitOptions): RequestHandler {
   const hits = new Map<string, { count: number; windowStart: number }>();
 
   return (req, res, next) => {
     const t = now();
-    const key = req.ip ?? 'unknown';
+    const key = keyBy ? keyBy(req) : (req.ip ?? 'unknown');
     let entry = hits.get(key);
     if (!entry || t - entry.windowStart >= windowMs) {
       entry = { count: 0, windowStart: t };

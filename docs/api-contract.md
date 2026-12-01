@@ -17,7 +17,9 @@ Money is in INR. Percentages are numbers on a 0–100 scale, rounded to 2 decima
 | 400 | `INVALID_INPUT` | Validation failure, missing body or malformed JSON |
 | 400 | `UNKNOWN_SYMBOL` | New holding whose ticker does not exist on Yahoo (NSE) |
 | 400 | `TARGETS_EXCEED_100` | The resulting target set would total more than 100% |
-| 429 | `RATE_LIMITED` | Too many `POST /api/chat` requests from this client (default 20/min). A `Retry-After` header is set |
+| 403 | `EMAIL_NOT_VERIFIED` | `POST /api/chat` before the user has verified their email |
+| 429 | `RATE_LIMITED` | Too many requests: `POST /api/chat` per **user** (default 20/min), or account requests per IP (default 10/min). A `Retry-After` header is set |
+| 429 | `DAILY_LIMIT_REACHED` | The user has used today's AI questions (`CHAT_DAILY_LIMIT`, default 30, resets at midnight IST). `Retry-After` is the seconds until then |
 | 401 | `UNAUTHENTICATED` | No valid session (missing, expired, logged out everywhere, or the account was deleted) |
 | 404 | `NOT_FOUND` | Unknown `/api` route, or deleting a holding that doesn't exist **in your portfolio** (another user's holding is indistinguishable from a missing one) |
 | 500 | `INTERNAL_SERVER_ERROR` | Unexpected error. Details are logged server-side and never returned. |
@@ -107,6 +109,7 @@ interface PortfolioAnalysis {
   targetDrift: { category: string; targetPercent: number; actualPercent: number; driftPercent: number }[];
   aiSummary: string;                             // 2–4 sentences, never advice
   aiSummarySource: 'llm' | 'fallback';
+  aiSummaryGeneratedAt?: string;                 // when the AI text was written (set when source is 'llm')
   unpricedSymbols: string[];                     // excluded from all totals/weights
 }
 interface CalculatedHolding extends Holding {
@@ -122,6 +125,7 @@ interface CalculatedHolding extends Holding {
 - Concentration `flag` is **high** when top3 > 60, **moderate** when top3 > 40, and **low** otherwise.
 - `driftPercent` = actual − target, calculated for every target category. A target category with no holdings has actual 0.
 - An empty portfolio returns zeros and a fallback summary, and the LLM is not called.
+- **The AI summary is cached per user** while their holdings (symbol, quantity, average price) and targets are unchanged, for up to 30 minutes (`SUMMARY_CACHE_TTL_MINUTES`). The numbers are always live; only the text can be older, and `aiSummaryGeneratedAt` says when it was written. Editing a holding or a target writes a new summary on the next load. Fallback summaries are never cached.
 
 This endpoint always returns 200 unless something unexpected fails. Provider outages degrade the response but never fail it.
 
@@ -160,7 +164,12 @@ This is a stateless conversation endpoint. The browser sends the conversation, a
 
 Only the last 10 messages are sent to the model.
 
-**Rate limit:** 20 requests per minute per client IP, configured with `CHAT_RATE_LIMIT_PER_MIN`. Over the limit you get 429 `RATE_LIMITED` with a `Retry-After` header.
+**Who may use it, and how much.** Every user shares the same AI provider quotas, so:
+- **Verified email required.** Otherwise the response is 403 `EMAIL_NOT_VERIFIED`, and the model isn't called.
+- **Per-minute limit per user:** 20, set by `CHAT_RATE_LIMIT_PER_MIN`. It's keyed by account, so switching IP addresses doesn't help, and people sharing one IP don't block each other. Over the limit you get 429 `RATE_LIMITED` with `Retry-After`.
+- **Daily allowance per user:** 30 questions, set by `CHAT_DAILY_LIMIT`. It resets at midnight IST. Over the limit you get 429 `DAILY_LIMIT_REACHED` with `Retry-After` set to the seconds until midnight.
+  - Invalid requests (400) don't count.
+  - A turn the AI couldn't answer (`source: 'fallback'`) is refunded.
 
 **`200` response:**
 
@@ -170,6 +179,7 @@ interface ChatResponse {
   source: 'llm' | 'guardrail' | 'fallback';
   scenario?: ScenarioResult;   // present when the assistant ran a what-if this turn
   toolsUsed: string[];         // e.g. ["analyze_portfolio_scenario"]
+  quota: { limit: number; remaining: number; resetsAt: string };  // today's allowance after this turn
 }
 interface ScenarioResult {
   mode: 'new' | 'add_to_current';

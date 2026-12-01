@@ -36,6 +36,8 @@ export const ChatWidget: React.FC = () => {
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  /** AI questions left today (from the last answer); unknown until the first one. */
+  const [quotaLeft, setQuotaLeft] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -71,15 +73,19 @@ export const ChatWidget: React.FC = () => {
 
     try {
       const res = await api.chat(history);
+      if (res.quota) setQuotaLeft(res.quota.remaining);
       setMessages((prev) => [
         ...prev,
         { id: nextId++, role: 'assistant', content: res.reply, source: res.source, scenario: res.scenario },
       ]);
     } catch (err) {
+      // These carry a message written for the user (wait / daily limit reached / verify your email).
+      const explained = ['RATE_LIMITED', 'DAILY_LIMIT_REACHED', 'EMAIL_NOT_VERIFIED'];
       const message =
-        err instanceof ApiClientError && err.code === 'RATE_LIMITED'
+        err instanceof ApiClientError && explained.includes(err.code)
           ? err.message
           : 'Sorry, I could not reach the assistant. Please try again.';
+      if (err instanceof ApiClientError && err.code === 'DAILY_LIMIT_REACHED') setQuotaLeft(0);
       setMessages((prev) => [...prev, { id: nextId++, role: 'assistant', content: message, isError: true }]);
     } finally {
       setSending(false);
@@ -241,6 +247,12 @@ export const ChatWidget: React.FC = () => {
             </div>
             <p className="mt-1.5 text-[10px] text-slate-500">
               Information only, not investment advice. AI answers can be wrong; numbers come from live NSE prices.
+              {quotaLeft !== null && (
+                <span className={quotaLeft <= 3 ? 'text-amber-400' : undefined}>
+                  {' '}
+                  {quotaLeft === 1 ? '1 AI question' : `${quotaLeft} AI questions`} left today.
+                </span>
+              )}
             </p>
           </form>
         </section>

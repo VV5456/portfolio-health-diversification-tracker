@@ -1151,3 +1151,59 @@ The rule from now on is **a real end-to-end test after every phase**: the browse
 
 **Interview angle:**
 - *"How do your password reset links work?"* A random 256-bit token is emailed, and only its SHA-256 is stored. It lasts an hour and works once, consumed in one atomic update that also changes the password and bumps a session version, so every existing session is logged out. The forgot-password response is identical and equally fast whether or not the account exists, and emails are rate-limited per account and per IP.
+
+---
+
+## 33. feat(quota): protect the shared AI quota (verified-only chat, per-user limits, summary cache) (phase E)
+
+**What changed:**
+- **Chat needs a verified email.** `requireVerified` sits on `POST /api/chat`. Unverified users get 403 `EMAIL_NOT_VERIFIED` and the model isn't called.
+- **The per-minute chat limit is per user** (`byUserOrIp` key in `createRateLimiter`). Rotating IP addresses doesn't get around it, and people sharing one IP (an office or college network) don't block each other.
+- **Daily allowance:** `ChatQuota` with `CHAT_DAILY_LIMIT`, default 30 per user per IST day.
+  - It's stored in a `usage` collection `{userId, day, chatCount, expireAt}` with a **TTL index**, so old days delete themselves.
+  - It increments **atomically** before calling the model, and over the limit it gives the count back and refuses with 429 `DAILY_LIMIT_REACHED` and `Retry-After` (seconds to midnight IST).
+  - Invalid requests don't count, and a turn the AI couldn't answer (`source: 'fallback'`) is **refunded**.
+  - The reply now includes `quota: {limit, remaining, resetsAt}`.
+- **Summary cache:** a `SummaryExplainer` interface, implemented by `LLMService` and the new `CachedSummaryService`. The engine depends on the interface, so its maths is unchanged.
+  - The cache key is a **fingerprint of holdings (symbol, quantity, average price) and targets**. Prices are left out, because they change every few seconds.
+  - Editing anything changes the fingerprint, so the cache **invalidates itself**, with no "remember to clear the cache" code in the controllers.
+  - Entries live 30 minutes (`SUMMARY_CACHE_TTL_MINUTES`) in a `summaries` collection with a TTL index.
+  - Only real AI answers are cached, never fallbacks.
+  - Concurrent misses for one user **share one LLM call**.
+  - A broken cache store falls through to the model.
+  - The analysis response has `aiSummaryGeneratedAt`, and the dashboard shows "Written at 10:29".
+- **The "hold" false alarm, fixed at the source.** The validator banned *buy, sell, hold, accumulate, rebalance, recommend*, but the prompt only told the model about *buy, sell, should invest, recommend*. Now `SUMMARY_BANNED_TERMS` and `SUMMARY_BANNED_WORDS` live in `llmValidator.ts`, and the prompt is **built from that list**, so they can't drift apart. The validator stays exactly as strict.
+- **Frontend:** the chat shows the server's own message for 403, 429 and daily-limit errors, plus "N AI questions left today" (amber at 3 or fewer). The summary card shows when the AI text was written.
+
+**Why:** Every user shares the same Groq and Gemini quotas (about 8k tokens a minute and 1,000 requests a day per model on the free tiers). Without limits, one user or one script could make the assistant unusable for everyone. Before the cache, every dashboard load also cost one LLM call.
+
+**E2E results** (production build served by Express, real MongoDB, live Yahoo prices, live Groq, `CHAT_DAILY_LIMIT=3`):
+
+| # | Check | Result |
+|---|---|---|
+| 1 | `npm test`, both builds | ✅ 356/356 (326 + 30 new). Mutation-checked with **six** deliberate bugs: no `requireVerified`, no refund, prices in the fingerprint, caching fallbacks, no in-flight sharing, limit by IP again. **Each was caught by its own test.** |
+| 2 | Summary cache, live | ✅ Three dashboard loads took **1,283 ms, then 138 ms and 53 ms**, with the same `aiSummaryGeneratedAt`. The total value still moved with live prices (₹60,422 to ₹60,414). |
+| 3 | Edit a holding | ✅ The next load wrote a new summary (a new `generatedAt`). |
+| 4 | Unverified user in the **chat widget** | ✅ It shows "Please verify your email address to use this feature." (403), not a generic error. |
+| 5 | Verify through the emailed link, then chat | ✅ Real answers. The footer counts down "2 AI questions left today", then 1, then 0. **The fourth question** shows "You've used all 3 AI questions for today. They reset at midnight (IST). Your dashboard still works as usual." |
+| 6 | Database | ✅ `usage` has `chatCount: 3` (the refused turn wasn't counted) and `expireAt` the next IST midnight plus a day. `summaries` has one entry per user. **Both TTL indexes exist live.** |
+| 7 | "hold" false alarm (Groq Qwen, 3 portfolio shapes × 3 runs each) | Old prompt: **1/9** rejected for `"hold"`, the Phase C failure reproduced. New prompt: **0/9**, plus 0/9 earlier through the full failover chain. That's consistent with the fix, though too small a sample to prove a rate. |
+| 8 | Console and server log | ✅ No console errors, no provider failures. |
+| 9 | Cleanup | ✅ The test account and its usage and summary entries were deleted. `default-user` data is unchanged. |
+
+**Trade-off to know about:** for up to 30 minutes the summary *text* can quote a slightly older value (the cached ₹60,422) than the live card next to it (₹60,419.50). That's why the card says when the text was written.
+
+**Concepts:**
+- **Quotas protect a shared resource.** Rate limits (per minute) smooth bursts, and quotas (per day) cap total use. Key them on the identity that's hard to fake: the account, not the IP.
+- **Check-then-act races.** "Read the count, check it, then increment" lets 40 parallel requests all see 29. `$inc` in one `findOneAndUpdate` is atomic, and a test fires 40 requests at a limit of 30 and gets exactly 30.
+- **TTL indexes.** MongoDB deletes documents after a date field passes, so there's no cleanup cron.
+- **Cache keys that invalidate themselves.** Key on a hash of the *inputs* the output depends on. When an input changes, the key changes and the old entry is never read again. Deciding what to leave out of the key is the real design decision here (prices).
+- **Request coalescing.** Two simultaneous misses for the same key share one promise instead of two LLM calls. This is the "thundering herd" problem in miniature.
+- **Keep the rule and the instruction in one place.** The prompt and the validator now share the same list, so the model is told about every word that would get its answer rejected.
+
+**How to verify:**
+- `cd backend && npx vitest run tests/api/quota.api.test.ts tests/services/chatQuota.test.ts tests/services/cachedSummaryService.test.ts` gives 30 passed.
+- Live: load the dashboard twice and compare `aiSummaryGeneratedAt` from `GET /api/analysis`. Set `CHAT_DAILY_LIMIT=2` to see the limit quickly.
+
+**Interview angle:**
+- *"How do you stop one user exhausting a shared LLM quota?"* Chat is limited to verified accounts. There's a per-user per-minute limit, keyed on the account rather than the IP, and an atomic per-user daily quota in MongoDB with a TTL index, refunded when the AI fails. Dashboard summaries are cached per user with a key that's a hash of their holdings and targets, so it invalidates itself on edits and ignores price ticks. Concurrent misses are coalesced, and behind all that sits the Groq→Gemini failover chain.

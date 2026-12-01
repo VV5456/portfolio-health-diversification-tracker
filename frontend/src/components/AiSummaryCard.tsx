@@ -5,6 +5,8 @@ interface AiSummaryCardProps {
   aiSummary?: string;
   /** 'llm' = AI text that passed the guardrail; 'fallback' = rule-based summary. */
   aiSummarySource?: 'llm' | 'fallback';
+  /** When the AI text was written (it can be reused for up to 30 minutes). */
+  aiSummaryGeneratedAt?: string;
   isLoading: boolean;
   onRetryAnalysis?: () => void;
   analysisError?: string | null;
@@ -32,10 +34,15 @@ const SourceBadge: React.FC<{ source?: 'llm' | 'fallback' }> = ({ source }) => {
 export const AiSummaryCard: React.FC<AiSummaryCardProps> = ({
   aiSummary,
   aiSummarySource,
+  aiSummaryGeneratedAt,
   isLoading,
   onRetryAnalysis,
   analysisError,
 }) => {
+  const writtenAt =
+    aiSummarySource === 'llm' && aiSummaryGeneratedAt
+      ? new Date(aiSummaryGeneratedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : null;
   return (
     <div className="bg-slate-900 border border-slate-800/80 rounded-xl p-5 shadow-sm space-y-3">
       <div className="flex items-center justify-between">
@@ -85,6 +92,11 @@ export const AiSummaryCard: React.FC<AiSummaryCardProps> = ({
         <span className="flex items-center gap-1">
           <Info className="w-3 h-3 text-slate-400 shrink-0" />
           Factual evaluation generated from portfolio state.
+          {writtenAt && (
+            <span title="The AI summary is reused while your holdings and targets are unchanged (up to 30 minutes); the numbers above are live.">
+              {' '}· Written at {writtenAt}
+            </span>
+          )}
         </span>
         <span className="text-slate-400 font-medium">Not investment advice</span>
       </div>

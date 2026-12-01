@@ -1,4 +1,5 @@
 import { PortfolioAnalysis } from '../types/index.js';
+import { SUMMARY_BANNED_WORDS } from './llmValidator.js';
 
 export function buildLLMPrompt(analysis: Partial<PortfolioAnalysis>): {
   systemPrompt: string;
@@ -9,7 +10,7 @@ export function buildLLMPrompt(analysis: Partial<PortfolioAnalysis>): {
     'Your job is to describe what the given numbers mean in 2-4 sentences.',
     'Rules you must follow strictly:',
     '- Never recommend buying, selling, or holding any specific investment.',
-    '- Never use the words "buy", "sell", "should invest", or "recommend".',
+    `- Never use these words (any answer containing one is rejected): ${SUMMARY_BANNED_WORDS.map((w) => `"${w}"`).join(', ')}, or "should invest". Say "own" or "holdings" instead of "hold"; describe drift only as the gap between actual and target.`,
     '- Only reference numbers given to you below. Do not invent figures.',
     '- All monetary values are in Indian Rupees: write them with the ₹ symbol, never $.',
     '- Explain concentration or drift in terms of what it means for risk in general, not what the user should do about it.',

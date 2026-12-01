@@ -13,7 +13,7 @@ describe('Chat API (POST /api/chat)', () => {
   let api: SignedInAgent;
   beforeEach(async () => {
     t = buildTestApp();
-    api = await signedInAgent(t.app);
+    api = await signedInAgent(t.app, 'owner@example.com', { verified: true });
     t.marketData.prices = { TCS: 400, HDFCBANK: 200, SUNPHARMA: 1000 };
     await api.post('/api/holdings').send({ stockSymbol: 'TCS', quantity: 20, avgBuyPrice: 300 });
     await api.post('/api/holdings').send({ stockSymbol: 'HDFCBANK', quantity: 10, avgBuyPrice: 250 });
@@ -24,7 +24,12 @@ describe('Chat API (POST /api/chat)', () => {
     const res = await api.post('/api/chat').send(ask('How much is in IT?'));
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ reply: 'IT is 80% of your ₹10,000 portfolio.', source: 'llm', toolsUsed: [] });
+    expect(res.body).toEqual({
+      reply: 'IT is 80% of your ₹10,000 portfolio.',
+      source: 'llm',
+      toolsUsed: [],
+      quota: { limit: 30, remaining: 29, resetsAt: expect.stringMatching(/T18:30:00\.000Z$/) } // midnight IST
+    });
     const system = t.chatModel.calls[0][0] as any;
     expect(system.content).toContain('"totalValue":10000');
   });
@@ -90,7 +95,7 @@ describe('Chat API (POST /api/chat)', () => {
 
   it('rate-limits each client and says when to retry', async () => {
     const limited = buildTestApp({ chatRateLimitPerMin: 2 });
-    const user = await signedInAgent(limited.app, 'limited@example.com');
+    const user = await signedInAgent(limited.app, 'limited@example.com', { verified: true });
     await user.post('/api/chat').send(ask('1')).expect(200);
     await user.post('/api/chat').send(ask('2')).expect(200);
     const res = await user.post('/api/chat').send(ask('3'));
@@ -101,12 +106,14 @@ describe('Chat API (POST /api/chat)', () => {
     expect(limited.chatModel.calls).toHaveLength(2);
   });
 
-  it('behind a trusted proxy, limits each visitor separately (X-Forwarded-For)', async () => {
+  it('limits per user: rotating IPs does not help, and users on one IP are independent', async () => {
     const proxied = buildTestApp({ chatRateLimitPerMin: 1, trustProxy: 1 });
-    const user = await signedInAgent(proxied.app, 'proxied@example.com');
-    const from = (ip: string) => user.post('/api/chat').set('X-Forwarded-For', ip).send(ask('hi'));
-    expect((await from('203.0.113.1')).status).toBe(200);
-    expect((await from('203.0.113.2')).status).toBe(200); // different visitor, own bucket
-    expect((await from('203.0.113.1')).status).toBe(429);
+    const asha = await signedInAgent(proxied.app, 'asha@example.com', { verified: true });
+    const ravi = await signedInAgent(proxied.app, 'ravi@example.com', { verified: true });
+    const send = (who: typeof asha, ip: string) => who.post('/api/chat').set('X-Forwarded-For', ip).send(ask('hi'));
+
+    expect((await send(asha, '203.0.113.1')).status).toBe(200);
+    expect((await send(asha, '203.0.113.2')).status).toBe(429); // same user, new IP: still limited
+    expect((await send(ravi, '203.0.113.1')).status).toBe(200); // another user behind the same IP (office/college NAT)
   });
 });

@@ -19,8 +19,8 @@ describe('Per-user data isolation', () => {
   beforeEach(async () => {
     t = buildTestApp();
     t.marketData.prices = { TCS: 400, INFY: 1500, HDFCBANK: 200, SUNPHARMA: 1000 };
-    alice = await signedInAgent(t.app, 'alice@example.com');
-    bob = await signedInAgent(t.app, 'bob@example.com');
+    alice = await signedInAgent(t.app, 'alice@example.com', { verified: true });
+    bob = await signedInAgent(t.app, 'bob@example.com', { verified: true });
     await alice.post('/api/holdings').send({ stockSymbol: 'TCS', quantity: 20, avgBuyPrice: 300 }).expect(200);
     await alice.post('/api/targets').send([{ category: 'IT', targetPercent: 70 }]).expect(200);
     await bob.post('/api/holdings').send({ stockSymbol: 'INFY', quantity: 2, avgBuyPrice: 1400 }).expect(200);

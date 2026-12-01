@@ -14,6 +14,10 @@ import { DEFAULT_USER_ID } from './config/constants.js';
 import { DigestRepository } from './repositories/digestRepository.js';
 import { startDigestCron } from './jobs/weeklyDigest.js';
 import { ChatService } from './services/chat/chatService.js';
+import { ChatQuota } from './services/quota/chatQuota.js';
+import { UsageRepository } from './repositories/usageRepository.js';
+import { SummaryCacheRepository } from './repositories/summaryCacheRepository.js';
+import { CachedSummaryService } from './services/summary/cachedSummaryService.js';
 
 async function main() {
   loadEnv();
@@ -54,7 +58,11 @@ async function main() {
     targetsRepo,
     digestRepo: new DigestRepository(),
     marketData,
-    llmService: new LLMService(summaryProvider),
+    // Reuse a user's AI summary while their portfolio is unchanged (saves most LLM calls).
+    llmService: new CachedSummaryService(new LLMService(summaryProvider), new SummaryCacheRepository(), {
+      ttlMs: config.summaryCacheTtlMinutes * 60_000
+    }),
+    chatQuota: new ChatQuota(new UsageRepository(), { dailyLimit: config.chatDailyLimit }),
     chatService: new ChatService({
       provider: chatProvider,
       holdingsRepo,

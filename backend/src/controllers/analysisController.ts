@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import { computeAnalysis } from '../engine/computeAnalysis.js';
 import { currentUserId } from '../middleware/auth.js';
-import { LLMService } from '../services/llmService.js';
+import { SummaryExplainer } from '../services/llmService.js';
 import { MarketDataService, createProductionPriceFetcher } from '../services/marketDataService.js';
 import { IHoldingsRepository, ITargetsRepository } from '../types/index.js';
 
@@ -9,7 +9,8 @@ export interface AnalysisControllerDeps {
   holdingsRepo: IHoldingsRepository;
   targetsRepo: ITargetsRepository;
   marketData: MarketDataService;
-  llmService: LLMService;
+  /** The summarizer (in production: the cached one). */
+  llmService: SummaryExplainer;
 }
 
 export function createAnalysisController(deps: AnalysisControllerDeps) {

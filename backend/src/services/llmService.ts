@@ -13,13 +13,30 @@ export interface ExplanationResult {
   source: SummarySource;
   /** Why the fallback was used (empty portfolio, provider error, validation failure). */
   reason?: string;
+  /** When the summary text was written (ISO). Older than "now" when served from the cache. */
+  generatedAt?: string;
+  /** true when reused from the summary cache instead of a new model call. */
+  cached?: boolean;
+}
+
+export interface SummaryContext {
+  /** Whose portfolio this is (lets a cache key by user). */
+  userId?: string;
+}
+
+/**
+ * Anything that turns a computed analysis into a plain-language summary. The engine depends on
+ * this, not on a concrete class, so a cache (CachedSummaryService) can sit in front of the model.
+ */
+export interface SummaryExplainer {
+  explain(analysis: Partial<PortfolioAnalysis>, context?: SummaryContext): Promise<ExplanationResult>;
 }
 
 /**
  * Guardrail pipeline:  computed analysis -> prompt -> LLM -> validator -> (text | fallback)
  * The user never sees unvalidated model output.
  */
-export class LLMService {
+export class LLMService implements SummaryExplainer {
   private provider: LLMProvider;
 
   constructor(provider?: LLMProvider) {
@@ -43,7 +60,7 @@ export class LLMService {
       const validation = validateLLMOutput(raw);
 
       if (validation.isValid) {
-        return { summary: raw.trim(), source: 'llm' };
+        return { summary: raw.trim(), source: 'llm', generatedAt: new Date().toISOString() };
       }
 
       console.warn(`[llm] validation failed (${validation.reason}); using fallback summary`);

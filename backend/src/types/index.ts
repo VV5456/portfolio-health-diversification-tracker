@@ -56,6 +56,8 @@ export interface PortfolioAnalysis {
   aiSummary: string;
   /** 'llm' = validated model text, 'fallback' = deterministic template. */
   aiSummarySource?: 'llm' | 'fallback';
+  /** When the AI summary was written (ISO); it can be up to 30 minutes old (summary cache). */
+  aiSummaryGeneratedAt?: string;
   /** Symbols that could not be priced (left out of totals instead of failing the whole analysis). */
   unpricedSymbols?: string[];
 }

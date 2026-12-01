@@ -10,6 +10,11 @@ import { LLMService } from '../../src/services/llmService.js';
 import { ChatCompletion, ChatProvider, ChatTurn, LLMProvider, ToolDefinition } from '../../src/services/llm/llmProvider.js';
 import { ChatService } from '../../src/services/chat/chatService.js';
 import { EmailMessage, EmailSendError, EmailService } from '../../src/services/email/emailService.js';
+import { UserModel } from '../../src/models/User.js';
+import { UsageRepository } from '../../src/repositories/usageRepository.js';
+import { SummaryCacheRepository } from '../../src/repositories/summaryCacheRepository.js';
+import { ChatQuota } from '../../src/services/quota/chatQuota.js';
+import { CachedSummaryService } from '../../src/services/summary/cachedSummaryService.js';
 
 /** A plain user id for tests that call jobs/repositories directly (no HTTP, no session). */
 export const TEST_USER = 'test-user';
@@ -21,10 +26,16 @@ export type SignedInAgent = ReturnType<typeof request.agent> & { userId: string;
  * A supertest "browser" that signed up and keeps the session cookie for every later request,
  * like a real logged-in user. `userId` is the new account's id (for checking the DB directly).
  */
-export async function signedInAgent(app: Express, email = 'owner@example.com'): Promise<SignedInAgent> {
+export async function signedInAgent(
+  app: Express,
+  email = 'owner@example.com',
+  options: { verified?: boolean } = {}
+): Promise<SignedInAgent> {
   const agent = request.agent(app);
   const res = await agent.post('/api/auth/signup').send({ email, password: TEST_PASSWORD });
   if (res.status !== 201) throw new Error(`test signup failed: ${res.status} ${JSON.stringify(res.body)}`);
+  // Shortcut for tests that need a verified account (the real flow is covered in authEmail.api.test.ts).
+  if (options.verified) await UserModel.updateOne({ _id: res.body.user.id }, { $set: { emailVerified: true } });
   return Object.assign(agent, { userId: String(res.body.user.id), email: res.body.user.email as string });
 }
 
@@ -118,6 +129,7 @@ export function buildTestApp(
     chatRateLimitPerMin?: number;
     trustProxy?: number;
     authRateLimitPerMin?: number;
+    chatDailyLimit?: number;
   } = {}
 ) {
   const marketData = new FakeMarketData();
@@ -130,7 +142,10 @@ export function buildTestApp(
   const email = new RecordingEmailService();
   // A clock tests can move forward (token expiry, email cooldowns).
   const clock = { offsetMs: 0, advance(ms: number) { this.offsetMs += ms; } };
-  const llmService = new LLMService(llm);
+  const now = () => Date.now() + clock.offsetMs;
+  // Same wiring as production: the real summarizer behind the per-user summary cache.
+  const llmService = new CachedSummaryService(new LLMService(llm), new SummaryCacheRepository(), { now });
+  const chatQuota = new ChatQuota(new UsageRepository(), { dailyLimit: options.chatDailyLimit ?? 30, now });
   const chatService = new ChatService({
     provider: chatModel,
     holdingsRepo,
@@ -145,6 +160,7 @@ export function buildTestApp(
     marketData,
     llmService,
     chatService,
+    chatQuota,
     chatRateLimitPerMin: options.chatRateLimitPerMin,
     userRepo,
     session: { secret: TEST_JWT_SECRET, ttlDays: 7, secureCookies: false },
@@ -153,8 +169,8 @@ export function buildTestApp(
     authRateLimitPerMin: options.authRateLimitPerMin ?? 1000,
     emailService: email,
     appBaseUrl: TEST_APP_BASE_URL,
-    now: () => Date.now() + clock.offsetMs,
+    now,
     isDbReady: options.isDbReady
   }, { trustProxy: options.trustProxy });
-  return { app, marketData, llm, llmService, chatModel, chatService, holdingsRepo, targetsRepo, digestRepo, userRepo, email, clock };
+  return { app, marketData, llm, llmService, chatModel, chatService, holdingsRepo, targetsRepo, digestRepo, userRepo, email, clock, chatQuota };
 }
